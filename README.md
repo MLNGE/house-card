@@ -152,6 +152,7 @@ power_station_height: 18  # Height %
 # Select a climate entity in the visual editor. The badge shows current temperature,
 # setpoint, and HVAC mode; tapping it opens the entity's Home Assistant More Info dialog.
 thermostat_entity: climate.living_room
+thermostat_title: Living Room  # Optional badge title (defaults to the climate entity's friendly name)
 thermostat_x: 50          # Horizontal position % (0 = left, 100 = right)
 thermostat_y: 50          # Vertical position % (0 = top, 100 = bottom)
 
@@ -330,6 +331,10 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.42.1
+- Restore HVAC-mode colors for the thermostat badge
+- Add an optional custom thermostat badge title
 
 ### v1.41.1
 - Make the thermostat badge more compact
