@@ -336,6 +336,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.4
+- Move aircraft paths closer to the top edge while keeping their click targets usable
+
 ### v1.43.3
 - Keep aircraft paths close to the top edge to avoid overlapping house details
 

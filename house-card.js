@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.3
+ * @version 1.43.4
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -542,9 +542,9 @@ class HouseCard extends HTMLElement {
               longitude,
               direction: normalizedHeading === null ? null : normalizedHeading < 180 ? 'east' : 'west',
               route: {
-                startY: 0.075 + (pathSeed & 7) / 7 * 0.02,
-                controlY: 0.065 + ((pathSeed >>> 3) & 7) / 7 * 0.03,
-                endY: 0.075 + ((pathSeed >>> 6) & 7) / 7 * 0.02
+                startY: 0.035 + (pathSeed & 7) / 7 * 0.02,
+                controlY: 0.035 + ((pathSeed >>> 3) & 7) / 7 * 0.025,
+                endY: 0.035 + ((pathSeed >>> 6) & 7) / 7 * 0.02
               },
               callsign: typeof flight.callsign === 'string' ? flight.callsign.trim() : '',
               altitude: flight.altitude !== null && flight.altitude !== undefined && Number.isFinite(altitude) && altitude >= 0
@@ -3138,7 +3138,9 @@ class HouseCard extends HTMLElement {
           }
           .aircraft-target__button {
               position: absolute;
-              inset: 0;
+              top: 8px;
+              right: 0;
+              left: 0;
               display: grid;
               place-items: center;
               width: 44px;
@@ -3148,13 +3150,13 @@ class HouseCard extends HTMLElement {
               border-radius: 0;
               background: transparent;
               box-shadow: none;
-              color: #e2e8f0;
+              color: #bac5d2;
               cursor: pointer;
               pointer-events: auto;
               transition: color 160ms ease-out, transform 160ms ease-out;
           }
           .aircraft-target__button:hover {
-              color: #9ac5df;
+              color: #91a9bf;
               transform: scale(1.12);
           }
           .aircraft-target__button:focus-visible {
@@ -3163,10 +3165,12 @@ class HouseCard extends HTMLElement {
               transform: scale(1.12);
           }
           .aircraft-target__button svg {
-              width: 24px;
-              height: 24px;
+              position: relative;
+              top: -8px;
+              width: 22px;
+              height: 22px;
               fill: currentColor;
-              filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.58));
+              filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.52));
               transform: rotate(var(--aircraft-rotation, 90deg));
               transition: transform 180ms ease-out;
           }
