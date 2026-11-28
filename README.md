@@ -12,6 +12,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 |---------|-------------|
 | 🖼️ **Any Background** | Use your own images: house renders, floorplans, photos, pixel art |
 | ⛈️ **Weather Animations** | Rain, snow, fog, lightning, clouds — all animated on canvas |
+| ✈️ **Live Aircraft** | Show nearby FlightRadar24 aircraft moving across the house scene |
 | ☀️ **Sun & Moon** | Realistic celestial bodies with accurate phases and animated glow |
 | � **Sky Gradients** | Dynamic sunrise/sunset colors that transition smoothly throughout the day |
 | 🌠 **Atmospheric Effects** | Shooting stars, seasonal particles (autumn leaves, cherry blossoms) |
@@ -26,6 +27,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 ## Features
 
 - ⛈️ **Weather Animations** - Rain, snow, fog, lightning, clouds, and stars
+- ✈️ **Live Aircraft** - Plot FlightRadar24 aircraft from their live coordinates and bounds, with heading, callsign, and altitude
 - ☀️ **Daytime Sun** - Realistic sun with subtle atmospheric glow and light beams
 - 🌙 **Moon Phases** - Realistic moon rendering with accurate illumination and animated glow
 - 🌅 **Sky Gradients** - Beautiful sunrise/sunset color transitions based on real sun elevation
@@ -55,6 +57,7 @@ This card works with standard Home Assistant integrations:
 - 🌙 [Moon](https://www.home-assistant.io/integrations/moon/) - For accurate moon phase names (illumination calculated automatically)
 - ☁️ [OpenWeatherMap](https://www.home-assistant.io/integrations/openweathermap/) - For cloud coverage data
 - 🌌 [NOAA Aurora](https://www.home-assistant.io/integrations/noaa_aurora/) - For aurora borealis visibility alerts
+- ✈️ [FlightRadar24](https://github.com/AlexandrErohin/home-assistant-flightradar24) - For live aircraft positions over the house scene
 - 💨 Wind Speed/Direction sensors - For realistic animation effects
 
 ## Support
@@ -136,6 +139,7 @@ sun_elevation_entity: sensor.sun_solar_elevation  # Optional: Use if you have a 
 # Some users may need to enable the elevation attribute in the Sun integration settings
 cloud_coverage_entity: sensor.openweathermap_cloud_coverage  # Optional (0-100%)
 party_mode_entity: input_boolean.gaming_mode  # Optional: Toggles "Gaming Ambient" light effects
+aircraft_entity: sensor.flightradar24_current_in_area  # FlightRadar24 live aircraft (set to null to disable)
 
 # --- Power Station Tile ---
 # Select the power station device in the visual editor.
@@ -331,6 +335,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.43.0
+- Show live FlightRadar24 aircraft over the house scene, interpolated between sensor updates
 
 ### v1.42.1
 - Restore HVAC-mode colors for the thermostat badge

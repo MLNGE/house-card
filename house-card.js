@@ -13,11 +13,12 @@
  * * FEAT: Long-press window lights for bubble card popup with brightness & timer controls.
  * * FEAT: Quick 15, 30, and 45 minute countdown presets for switches.
  * * FEAT: Aurora borealis animation triggered by NOAA aurora visibility sensor.
+ * * FEAT: Live FlightRadar24 aircraft mapped and animated over the house scene.
  * * FIX: Moon phase now renders actual illumination percentage.
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.42.1
+ * @version 1.43.0
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -111,6 +112,12 @@ class HouseCard extends HTMLElement {
     this._lastPowerStationPos = null;
     this._lastThermostatBadgeData = null;
     this._lastThermostatBadgePos = null;
+    this._lastAircraftData = null;
+    this._aircraftFlights = [];
+    this._aircraftPreviousFlights = [];
+    this._aircraftBounds = null;
+    this._aircraftUpdatedAt = 0;
+    this._aircraftInterpolationDuration = 0;
       
       // Visibility tracking
       this._isVisible = false;
@@ -152,6 +159,7 @@ class HouseCard extends HTMLElement {
         seasonal_particle_density: 1.0,
         aurora_entity: null,  // Optional: binary_sensor for NOAA aurora visibility
         aurora_intensity: 0.75,
+        aircraft_entity: "sensor.flightradar24_current_in_area",
         badge_opacity: 0.75,
         cloud_coverage_entity: "sensor.openweathermap_cloud_coverage",
         party_mode_entity: "input_boolean.gaming_mode",
@@ -436,12 +444,256 @@ class HouseCard extends HTMLElement {
       if (!this._decorationsRendered) this._updateDecorations();
       this._handleGamingMode();
       this._handleDayNight();
+      this._updateAircraft();
       
       // Start animation if not running and card is visible
       if (!this._animationFrame && this._canvas && this._ctx && this._isVisible && !document.hidden) {
         if (this._stars.length === 0) this._initStars();
         this._animate();
       }
+    }
+
+    _parseAircraftBounds(bounds) {
+      const values = Array.isArray(bounds)
+        ? bounds
+        : typeof bounds === 'string'
+          ? bounds.split(',')
+          : [];
+      if (values.length !== 4 || values.some((value) => value === null || value === undefined || String(value).trim() === '')) {
+        return null;
+      }
+
+      const [north, south, west, east] = values.map(Number);
+      if (
+        ![north, south, west, east].every(Number.isFinite) ||
+        north <= south ||
+        east <= west ||
+        north > 90 ||
+        south < -90 ||
+        west < -180 ||
+        east > 180
+      ) {
+        return null;
+      }
+
+      return { north, south, west, east };
+    }
+
+    _updateAircraft() {
+      const entityId = this._config.aircraft_entity;
+      const entity = entityId ? this._hass.states[entityId] : null;
+      const attributes = entity?.attributes;
+      const bounds = this._parseAircraftBounds(attributes?.bounds);
+      const isAvailable = entity && entity.state !== 'unknown' && entity.state !== 'unavailable';
+      const flights = isAvailable && Array.isArray(attributes?.flights)
+        ? attributes.flights.map((flight, index) => {
+            if (!flight || typeof flight !== 'object') return null;
+
+            const rawLatitude = flight.latitude;
+            const rawLongitude = flight.longitude;
+            if (
+              rawLatitude === null ||
+              rawLatitude === undefined ||
+              rawLongitude === null ||
+              rawLongitude === undefined ||
+              String(rawLatitude).trim() === '' ||
+              String(rawLongitude).trim() === ''
+            ) {
+              return null;
+            }
+
+            const latitude = Number(rawLatitude);
+            const longitude = Number(rawLongitude);
+            if (
+              !Number.isFinite(latitude) ||
+              !Number.isFinite(longitude) ||
+              latitude < -90 ||
+              latitude > 90 ||
+              longitude < -180 ||
+              longitude > 180
+            ) {
+              return null;
+            }
+
+            const onGround = flight.on_ground === true ||
+              flight.on_ground === 1 ||
+              String(flight.on_ground).toLowerCase() === 'true' ||
+              String(flight.on_ground) === '1' ||
+              flight.has_landed === true;
+            if (onGround) return null;
+
+            const heading = Number(flight.heading);
+            const altitude = Number(flight.altitude);
+            const rawId = flight.id ?? flight.callsign ?? flight.aircraft_registration ?? index;
+            return {
+              id: String(rawId),
+              latitude,
+              longitude,
+              heading: Number.isFinite(heading) ? ((heading % 360) + 360) % 360 : 0,
+              callsign: typeof flight.callsign === 'string' ? flight.callsign.trim() : '',
+              altitude: flight.altitude !== null && flight.altitude !== undefined && Number.isFinite(altitude) && altitude >= 0
+                ? altitude
+                : null
+            };
+          }).filter(Boolean)
+        : [];
+
+      const dataHash = JSON.stringify({
+        bounds,
+        flights: flights.map((flight) => [
+          flight.id,
+          flight.latitude,
+          flight.longitude,
+          flight.heading,
+          flight.callsign,
+          flight.altitude
+        ])
+      });
+      if (dataHash === this._lastAircraftData) return;
+
+      const now = Date.now();
+      const elapsed = this._aircraftUpdatedAt ? now - this._aircraftUpdatedAt : 0;
+      this._aircraftPreviousFlights = this._aircraftFlights;
+      this._aircraftFlights = flights;
+      this._aircraftBounds = bounds;
+      this._aircraftInterpolationDuration = this._aircraftUpdatedAt
+        ? Math.min(30000, Math.max(1000, elapsed || 10000))
+        : 0;
+      this._aircraftUpdatedAt = now;
+      this._lastAircraftData = dataHash;
+    }
+
+    _drawAircraft(timestamp) {
+      const bounds = this._aircraftBounds;
+      const width = this._canvas.width;
+      const height = this._canvas.height;
+      if (!bounds || width <= 0 || height <= 0 || this._aircraftFlights.length === 0) return;
+
+      const duration = this._aircraftInterpolationDuration;
+      const progress = duration > 0
+        ? Math.min(1, Math.max(0, (timestamp - this._aircraftUpdatedAt) / duration))
+        : 1;
+      const previousById = new Map(this._aircraftPreviousFlights.map((flight) => [flight.id, flight]));
+      const aircraft = [];
+
+      this._aircraftFlights.forEach((flight) => {
+        const previous = previousById.get(flight.id) || flight;
+        const latitude = previous.latitude + (flight.latitude - previous.latitude) * progress;
+        const longitude = previous.longitude + (flight.longitude - previous.longitude) * progress;
+        const headingDifference = ((flight.heading - previous.heading + 540) % 360) - 180;
+        const heading = (previous.heading + headingDifference * progress + 360) % 360;
+        const x = ((longitude - bounds.west) / (bounds.east - bounds.west)) * width;
+        const y = ((bounds.north - latitude) / (bounds.north - bounds.south)) * height;
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > width || y < 0 || y > height) return;
+
+        aircraft.push({
+          flight,
+          x,
+          y,
+          heading,
+          centerDistance: Math.hypot(x - width / 2, y - height / 2)
+        });
+      });
+
+      aircraft.sort((a, b) => a.centerDistance - b.centerDistance);
+      aircraft.forEach((plane) => this._drawAircraftMarker(plane.x, plane.y, plane.heading));
+
+      const occupiedLabels = [];
+      aircraft.forEach((plane) => this._drawAircraftLabel(plane.flight, plane.x, plane.y, occupiedLabels));
+    }
+
+    _drawAircraftMarker(x, y, heading) {
+      const ctx = this._ctx;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((heading * Math.PI) / 180);
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.lineTo(1.4, -1.5);
+      ctx.lineTo(7, 1.2);
+      ctx.lineTo(7, 2.5);
+      ctx.lineTo(1.2, 1.3);
+      ctx.lineTo(2.2, 6);
+      ctx.lineTo(4, 7.2);
+      ctx.lineTo(4, 8.2);
+      ctx.lineTo(0, 7.1);
+      ctx.lineTo(-4, 8.2);
+      ctx.lineTo(-4, 7.2);
+      ctx.lineTo(-2.2, 6);
+      ctx.lineTo(-1.2, 1.3);
+      ctx.lineTo(-7, 2.5);
+      ctx.lineTo(-7, 1.2);
+      ctx.lineTo(-1.4, -1.5);
+      ctx.closePath();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+      ctx.shadowBlur = 3;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawAircraftLabel(flight, x, y, occupiedLabels) {
+      if (!flight.callsign) return;
+      const ctx = this._ctx;
+      const altitude = flight.altitude === null ? '' : `${Math.round(flight.altitude).toLocaleString()} ft`;
+      const label = [flight.callsign, altitude].filter(Boolean).join(' ');
+      ctx.save();
+      ctx.font = '600 10px sans-serif';
+      const labelWidth = ctx.measureText(label).width + 10;
+      const labelHeight = 16;
+      const candidates = [
+        { left: x + 10, top: y - labelHeight - 3 },
+        { left: x + 10, top: y + 3 },
+        { left: x - labelWidth - 10, top: y - labelHeight - 3 },
+        { left: x - labelWidth - 10, top: y + 3 }
+      ];
+      const bounds = candidates.find((candidate) => {
+        const right = candidate.left + labelWidth;
+        const bottom = candidate.top + labelHeight;
+        return candidate.left >= 2 &&
+          candidate.top >= 2 &&
+          right <= this._canvas.width - 2 &&
+          bottom <= this._canvas.height - 2 &&
+          occupiedLabels.every((placed) =>
+            right + 3 <= placed.left ||
+            candidate.left >= placed.right + 3 ||
+            bottom + 3 <= placed.top ||
+            candidate.top >= placed.bottom + 3
+          );
+      });
+      if (!bounds) {
+        ctx.restore();
+        return;
+      }
+
+      const right = bounds.left + labelWidth;
+      const bottom = bounds.top + labelHeight;
+      occupiedLabels.push({ ...bounds, right, bottom });
+      ctx.beginPath();
+      ctx.moveTo(bounds.left + 3, bounds.top);
+      ctx.lineTo(right - 3, bounds.top);
+      ctx.arcTo(right, bounds.top, right, bounds.top + 3, 3);
+      ctx.lineTo(right, bottom - 3);
+      ctx.arcTo(right, bottom, right - 3, bottom, 3);
+      ctx.lineTo(bounds.left + 3, bottom);
+      ctx.arcTo(bounds.left, bottom, bounds.left, bottom - 3, 3);
+      ctx.lineTo(bounds.left, bounds.top + 3);
+      ctx.arcTo(bounds.left, bounds.top, bounds.left + 3, bounds.top, 3);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bounds.left + 5, bounds.top + labelHeight / 2);
+      ctx.restore();
     }
 
     // ───────────────────────────────────────────────────────────────────────────
@@ -3221,6 +3473,7 @@ class HouseCard extends HTMLElement {
           this._flashOpacity -= 0.05;
       }
 
+      this._drawAircraft(now);
       this._animationFrame = requestAnimationFrame(() => this._animate());
     }
 
@@ -3838,6 +4091,7 @@ const EDITOR_SCHEMA = [
     { name: "season_entity", selector: { entity: { domain: "sensor" } } },
     { name: "sun_entity", selector: { entity: { domain: "sun" } } },
     { name: "aurora_entity", selector: { entity: { domain: "binary_sensor" } } },
+    { name: "aircraft_entity", default: "sensor.flightradar24_current_in_area", selector: { entity: { domain: "sensor" } } },
     { name: "thermostat_entity", selector: { entity: { domain: "climate" } } },
     { name: "thermostat_title", selector: { text: {} } },
     {
@@ -3890,6 +4144,7 @@ const EDITOR_LABELS = {
     season_entity: "Season Entity",
     sun_entity: "Sun Entity",
     aurora_entity: "Aurora Binary Sensor",
+    aircraft_entity: "FlightRadar24 Aircraft Sensor",
     thermostat_entity: "Thermostat Climate Entity",
     thermostat_title: "Thermostat Badge Title",
     thermostat_x: "Thermostat Position X (%)",
@@ -3921,7 +4176,7 @@ const EDITOR_GROUPS = [
     {
         title: "Weather & Integrations",
         description: "Connect the entities and devices that power the card.",
-        fields: ["weather_entity", "season_entity", "sun_entity", "aurora_entity", "power_station_device_id", "oukitel_integration_id"]
+        fields: ["weather_entity", "season_entity", "sun_entity", "aurora_entity", "aircraft_entity", "power_station_device_id", "oukitel_integration_id"]
     },
     {
         title: "Thermostat Badge",
