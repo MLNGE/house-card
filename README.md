@@ -27,7 +27,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 ## Features
 
 - ⛈️ **Weather Animations** - Rain, snow, fog, lightning, clouds, and stars
-- ✈️ **Live Aircraft** - Plot FlightRadar24 aircraft from their live coordinates and bounds, with heading, callsign, and altitude
+- ✈️ **Live Aircraft** - Follow curved east/west FlightRadar24 paths across the sky, with callsign and altitude
 - ☀️ **Daytime Sun** - Realistic sun with subtle atmospheric glow and light beams
 - 🌙 **Moon Phases** - Realistic moon rendering with accurate illumination and animated glow
 - 🌅 **Sky Gradients** - Beautiful sunrise/sunset color transitions based on real sun elevation
@@ -336,8 +336,8 @@ Examples:
 
 ## Changelog
 
-### v1.43.0
-- Show live FlightRadar24 aircraft over the house scene, interpolated between sensor updates
+### v1.43.1
+- Animate FlightRadar24 aircraft along curved east/west paths above the house
 
 ### v1.42.1
 - Restore HVAC-mode colors for the thermostat badge

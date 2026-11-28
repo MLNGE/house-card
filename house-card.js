@@ -13,12 +13,12 @@
  * * FEAT: Long-press window lights for bubble card popup with brightness & timer controls.
  * * FEAT: Quick 15, 30, and 45 minute countdown presets for switches.
  * * FEAT: Aurora borealis animation triggered by NOAA aurora visibility sensor.
- * * FEAT: Live FlightRadar24 aircraft mapped and animated over the house scene.
+ * * FEAT: Live FlightRadar24 aircraft follow curved east/west paths across the sky.
  * * FIX: Moon phase now renders actual illumination percentage.
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.0
+ * @version 1.43.1
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -118,6 +118,8 @@ class HouseCard extends HTMLElement {
     this._aircraftBounds = null;
     this._aircraftUpdatedAt = 0;
     this._aircraftInterpolationDuration = 0;
+    this._aircraftCanvas = null;
+    this._aircraftCtx = null;
       
       // Visibility tracking
       this._isVisible = false;
@@ -525,11 +527,22 @@ class HouseCard extends HTMLElement {
             const heading = Number(flight.heading);
             const altitude = Number(flight.altitude);
             const rawId = flight.id ?? flight.callsign ?? flight.aircraft_registration ?? index;
+            const id = String(rawId);
+            const pathSeed = Array.from(id).reduce(
+              (seed, character) => (seed * 31 + character.charCodeAt(0)) >>> 0,
+              0
+            );
+            const normalizedHeading = Number.isFinite(heading) ? ((heading % 360) + 360) % 360 : null;
             return {
-              id: String(rawId),
+              id,
               latitude,
               longitude,
-              heading: Number.isFinite(heading) ? ((heading % 360) + 360) % 360 : 0,
+              direction: normalizedHeading === null ? null : normalizedHeading < 180 ? 'east' : 'west',
+              route: {
+                startY: 0.035 + (pathSeed & 7) / 7 * 0.095,
+                controlY: 0.025 + ((pathSeed >>> 3) & 7) / 7 * 0.13,
+                endY: 0.035 + ((pathSeed >>> 6) & 7) / 7 * 0.095
+              },
               callsign: typeof flight.callsign === 'string' ? flight.callsign.trim() : '',
               altitude: flight.altitude !== null && flight.altitude !== undefined && Number.isFinite(altitude) && altitude >= 0
                 ? altitude
@@ -544,7 +557,7 @@ class HouseCard extends HTMLElement {
           flight.id,
           flight.latitude,
           flight.longitude,
-          flight.heading,
+          flight.direction,
           flight.callsign,
           flight.altitude
         ])
@@ -564,13 +577,20 @@ class HouseCard extends HTMLElement {
     }
 
     _drawAircraft(timestamp) {
+      const canvas = this._aircraftCanvas;
+      const ctx = this._aircraftCtx;
+      if (!canvas || !ctx) return;
+
+      const width = canvas.width;
+      const height = canvas.height;
+      ctx.clearRect(0, 0, width, height);
+
       const bounds = this._aircraftBounds;
-      const width = this._canvas.width;
-      const height = this._canvas.height;
       if (!bounds || width <= 0 || height <= 0 || this._aircraftFlights.length === 0) return;
 
       const duration = this._aircraftInterpolationDuration;
-      const progress = duration > 0
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const snapshotProgress = !reduceMotion && duration > 0
         ? Math.min(1, Math.max(0, (timestamp - this._aircraftUpdatedAt) / duration))
         : 1;
       const previousById = new Map(this._aircraftPreviousFlights.map((flight) => [flight.id, flight]));
@@ -578,35 +598,78 @@ class HouseCard extends HTMLElement {
 
       this._aircraftFlights.forEach((flight) => {
         const previous = previousById.get(flight.id) || flight;
-        const latitude = previous.latitude + (flight.latitude - previous.latitude) * progress;
-        const longitude = previous.longitude + (flight.longitude - previous.longitude) * progress;
-        const headingDifference = ((flight.heading - previous.heading + 540) % 360) - 180;
-        const heading = (previous.heading + headingDifference * progress + 360) % 360;
-        const x = ((longitude - bounds.west) / (bounds.east - bounds.west)) * width;
-        const y = ((bounds.north - latitude) / (bounds.north - bounds.south)) * height;
-        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > width || y < 0 || y > height) return;
+        const latitude = previous.latitude + (flight.latitude - previous.latitude) * snapshotProgress;
+        const longitude = previous.longitude + (flight.longitude - previous.longitude) * snapshotProgress;
+        if (latitude < bounds.south || latitude > bounds.north || longitude < bounds.west || longitude > bounds.east) return;
 
+        const direction = flight.direction || previous.direction || (longitude >= previous.longitude ? 'east' : 'west');
+        const longitudeProgress = (longitude - bounds.west) / (bounds.east - bounds.west);
+        const pathProgress = direction === 'east' ? longitudeProgress : 1 - longitudeProgress;
+        const point = this._getAircraftPathPoint(flight.route, direction, pathProgress, width, height);
         aircraft.push({
           flight,
-          x,
-          y,
-          heading,
-          centerDistance: Math.hypot(x - width / 2, y - height / 2)
+          direction,
+          pathProgress,
+          ...point,
+          centerDistance: Math.hypot(point.x - width / 2, point.y - height / 2)
         });
       });
 
       aircraft.sort((a, b) => a.centerDistance - b.centerDistance);
-      aircraft.forEach((plane) => this._drawAircraftMarker(plane.x, plane.y, plane.heading));
+      aircraft.forEach((plane) => {
+        this._drawAircraftTrail(plane.flight.route, plane.direction, plane.pathProgress, width, height);
+        this._drawAircraftMarker(plane.x, plane.y, plane.direction);
+      });
 
       const occupiedLabels = [];
       aircraft.forEach((plane) => this._drawAircraftLabel(plane.flight, plane.x, plane.y, occupiedLabels));
     }
 
-    _drawAircraftMarker(x, y, heading) {
-      const ctx = this._ctx;
+    _getAircraftPathPoint(route, direction, progress, width, height) {
+      const t = Math.min(1, Math.max(0, progress));
+      const inverse = 1 - t;
+      return {
+        x: (direction === 'east' ? t : inverse) * width,
+        y: (
+          inverse * inverse * route.startY +
+          2 * inverse * t * route.controlY +
+          t * t * route.endY
+        ) * height
+      };
+    }
+
+    _drawAircraftTrail(route, direction, progress, width, height) {
+      if (progress <= 0) return;
+      const ctx = this._aircraftCtx;
+      const start = Math.max(0, progress - 0.16);
+      const segments = 10;
+
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i <= segments; i++) {
+        const point = this._getAircraftPathPoint(
+          route,
+          direction,
+          start + (progress - start) * (i / segments),
+          width,
+          height
+        );
+        if (i === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      }
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([2, 4]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawAircraftMarker(x, y, direction) {
+      const ctx = this._aircraftCtx;
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate((heading * Math.PI) / 180);
+      ctx.rotate(direction === 'east' ? Math.PI / 2 : Math.PI * 1.5);
       ctx.beginPath();
       ctx.moveTo(0, -9);
       ctx.lineTo(1.4, -1.5);
@@ -638,7 +701,7 @@ class HouseCard extends HTMLElement {
 
     _drawAircraftLabel(flight, x, y, occupiedLabels) {
       if (!flight.callsign) return;
-      const ctx = this._ctx;
+      const ctx = this._aircraftCtx;
       const altitude = flight.altitude === null ? '' : `${Math.round(flight.altitude).toLocaleString()} ft`;
       const label = [flight.callsign, altitude].filter(Boolean).join(' ');
       ctx.save();
@@ -656,8 +719,8 @@ class HouseCard extends HTMLElement {
         const bottom = candidate.top + labelHeight;
         return candidate.left >= 2 &&
           candidate.top >= 2 &&
-          right <= this._canvas.width - 2 &&
-          bottom <= this._canvas.height - 2 &&
+          right <= this._aircraftCanvas.width - 2 &&
+          bottom <= this._aircraftCanvas.height - 2 &&
           occupiedLabels.every((placed) =>
             right + 3 <= placed.left ||
             candidate.left >= placed.right + 3 ||
@@ -3049,6 +3112,7 @@ class HouseCard extends HTMLElement {
           @keyframes pulse-3 { 0% { transform: scale(0.9); opacity: 0.4; } 50% { transform: scale(1.2); opacity: 0.7; } 100% { transform: scale(0.9); opacity: 0.4; } }
 
           canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+          canvas.aircraft-canvas { z-index: 2; }
           
           .badges-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
           .power-stations-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; }
@@ -3369,6 +3433,7 @@ class HouseCard extends HTMLElement {
         <div class="card">
           <div class="sky-gradient-layer"></div>
           <div class="bg-image"></div>
+        <canvas id="aircraftCanvas" class="aircraft-canvas"></canvas>
           <div class="gradient-layer"></div>
           <div class="dim-layer"></div>
           <div class="window-lights-layer"></div>
@@ -3385,6 +3450,8 @@ class HouseCard extends HTMLElement {
           <div class="badges-layer"></div>
         </div>
       `;
+      this._aircraftCanvas = this.shadowRoot.getElementById('aircraftCanvas');
+      this._aircraftCtx = this._aircraftCanvas.getContext('2d');
       this._canvas = this.shadowRoot.getElementById('weatherCanvas');
       this._ctx = this._canvas.getContext('2d');
       // Assume visible on initial render (IntersectionObserver will update this)
@@ -3396,7 +3463,14 @@ class HouseCard extends HTMLElement {
     _resizeCanvas() {
       if (!this._canvas) return;
       const card = this.shadowRoot.querySelector('.card');
-      if (card) { this._canvas.width = card.clientWidth; this._canvas.height = card.clientHeight; }
+      if (card) {
+        this._canvas.width = card.clientWidth;
+        this._canvas.height = card.clientHeight;
+        if (this._aircraftCanvas) {
+          this._aircraftCanvas.width = card.clientWidth;
+          this._aircraftCanvas.height = card.clientHeight;
+        }
+      }
     }
 
     // ───────────────────────────────────────────────────────────────────────────
