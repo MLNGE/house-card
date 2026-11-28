@@ -336,6 +336,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.3
+- Keep aircraft paths close to the top edge to avoid overlapping house details
+
 ### v1.43.2
 - Show plane-only FlightRadar24 markers with callsigns on hover and flight details on click
 

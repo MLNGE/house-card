@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.2
+ * @version 1.43.3
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -542,9 +542,9 @@ class HouseCard extends HTMLElement {
               longitude,
               direction: normalizedHeading === null ? null : normalizedHeading < 180 ? 'east' : 'west',
               route: {
-                startY: 0.035 + (pathSeed & 7) / 7 * 0.095,
-                controlY: 0.025 + ((pathSeed >>> 3) & 7) / 7 * 0.13,
-                endY: 0.035 + ((pathSeed >>> 6) & 7) / 7 * 0.095
+                startY: 0.075 + (pathSeed & 7) / 7 * 0.02,
+                controlY: 0.065 + ((pathSeed >>> 3) & 7) / 7 * 0.03,
+                endY: 0.075 + ((pathSeed >>> 6) & 7) / 7 * 0.02
               },
               callsign: typeof flight.callsign === 'string' ? flight.callsign.trim() : '',
               altitude: flight.altitude !== null && flight.altitude !== undefined && Number.isFinite(altitude) && altitude >= 0
@@ -3148,13 +3148,13 @@ class HouseCard extends HTMLElement {
               border-radius: 0;
               background: transparent;
               box-shadow: none;
-              color: #f8fafc;
+              color: #e2e8f0;
               cursor: pointer;
               pointer-events: auto;
               transition: color 160ms ease-out, transform 160ms ease-out;
           }
           .aircraft-target__button:hover {
-              color: #7dd3fc;
+              color: #9ac5df;
               transform: scale(1.12);
           }
           .aircraft-target__button:focus-visible {
@@ -3163,10 +3163,10 @@ class HouseCard extends HTMLElement {
               transform: scale(1.12);
           }
           .aircraft-target__button svg {
-              width: 28px;
-              height: 28px;
+              width: 24px;
+              height: 24px;
               fill: currentColor;
-              filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.72));
+              filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.58));
               transform: rotate(var(--aircraft-rotation, 90deg));
               transition: transform 180ms ease-out;
           }
