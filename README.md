@@ -12,7 +12,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 |---------|-------------|
 | 🖼️ **Any Background** | Use your own images: house renders, floorplans, photos, pixel art |
 | ⛈️ **Weather Animations** | Rain, snow, fog, lightning, clouds — all animated on canvas |
-| ✈️ **Live Aircraft** | Show nearby FlightRadar24 aircraft moving across the house scene |
+| ✈️ **Live Aircraft** | Follow nearby flights, reveal callsigns on hover, and inspect details on click |
 | ☀️ **Sun & Moon** | Realistic celestial bodies with accurate phases and animated glow |
 | � **Sky Gradients** | Dynamic sunrise/sunset colors that transition smoothly throughout the day |
 | 🌠 **Atmospheric Effects** | Shooting stars, seasonal particles (autumn leaves, cherry blossoms) |
@@ -27,7 +27,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 ## Features
 
 - ⛈️ **Weather Animations** - Rain, snow, fog, lightning, clouds, and stars
-- ✈️ **Live Aircraft** - Follow curved east/west FlightRadar24 paths across the sky, with callsign and altitude
+- ✈️ **Live Aircraft** - Follow curved east/west flights; reveal callsigns on hover and altitude/direction on click
 - ☀️ **Daytime Sun** - Realistic sun with subtle atmospheric glow and light beams
 - 🌙 **Moon Phases** - Realistic moon rendering with accurate illumination and animated glow
 - 🌅 **Sky Gradients** - Beautiful sunrise/sunset color transitions based on real sun elevation
@@ -335,6 +335,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.43.2
+- Show plane-only FlightRadar24 markers with callsigns on hover and flight details on click
 
 ### v1.43.1
 - Animate FlightRadar24 aircraft along curved east/west paths above the house
