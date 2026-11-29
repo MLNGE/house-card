@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.9
+ * @version 1.43.10
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -3246,16 +3246,19 @@ class HouseCard extends HTMLElement {
               background: transparent;
               box-shadow: none;
               color: #bac5d2;
+              opacity: 0.55;
               cursor: pointer;
               pointer-events: auto;
-              transition: color 160ms ease-out, transform 160ms ease-out;
+              transition: color 160ms ease-out, opacity 160ms ease-out, transform 160ms ease-out;
           }
           .aircraft-target__button:hover {
               color: #91a9bf;
+              opacity: 0.9;
               transform: scale(1.12);
           }
           .aircraft-target__button:focus-visible {
               color: #fbbf24;
+              opacity: 1;
               outline: none;
               transform: scale(1.12);
           }
@@ -3265,7 +3268,7 @@ class HouseCard extends HTMLElement {
               width: 22px;
               height: 22px;
               fill: currentColor;
-              filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.52));
+              filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.3));
               transform: rotate(var(--aircraft-rotation, 90deg));
               transition: transform 180ms ease-out;
           }

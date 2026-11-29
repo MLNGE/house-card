@@ -336,6 +336,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.10
+- Soften aircraft markers against the background while keeping hover and keyboard-focus states clear
+
 ### v1.43.9
 - Show airline and aircraft model in the two-column flight stats, with concise origin and destination names
 
