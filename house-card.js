@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.10
+ * @version 1.43.11
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -118,8 +118,7 @@ class HouseCard extends HTMLElement {
     this._aircraftBounds = null;
     this._aircraftUpdatedAt = 0;
     this._aircraftInterpolationDuration = 0;
-    this._aircraftCanvas = null;
-    this._aircraftCtx = null;
+
     this._aircraftLayer = null;
     this._aircraftTargets = new Map();
     this._selectedAircraftId = null;
@@ -626,14 +625,8 @@ class HouseCard extends HTMLElement {
     }
 
     _drawAircraft(timestamp) {
-      const canvas = this._aircraftCanvas;
-      const ctx = this._aircraftCtx;
-      if (!canvas || !ctx) return;
-
-      const width = canvas.width;
-      const height = canvas.height;
-      ctx.clearRect(0, 0, width, height);
-
+      const width = this._canvas.width;
+      const height = this._canvas.height;
       const bounds = this._aircraftBounds;
       if (!bounds || width <= 0 || height <= 0 || this._aircraftFlights.length === 0) {
         this._updateAircraftTargets([], width, height);
@@ -668,9 +661,6 @@ class HouseCard extends HTMLElement {
       });
 
       aircraft.sort((a, b) => a.centerDistance - b.centerDistance);
-      aircraft.forEach((plane) => {
-        this._drawAircraftTrail(plane.flight.route, plane.direction, plane.pathProgress, width, height);
-      });
       this._updateAircraftTargets(aircraft, width, height);
     }
 
@@ -685,33 +675,6 @@ class HouseCard extends HTMLElement {
           t * t * route.endY
         ) * height
       };
-    }
-
-    _drawAircraftTrail(route, direction, progress, width, height) {
-      if (progress <= 0) return;
-      const ctx = this._aircraftCtx;
-      const start = Math.max(0, progress - 0.16);
-      const segments = 10;
-
-      ctx.save();
-      ctx.beginPath();
-      for (let i = 0; i <= segments; i++) {
-        const point = this._getAircraftPathPoint(
-          route,
-          direction,
-          start + (progress - start) * (i / segments),
-          width,
-          height
-        );
-        if (i === 0) ctx.moveTo(point.x, point.y);
-        else ctx.lineTo(point.x, point.y);
-      }
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
-      ctx.lineWidth = 1;
-      ctx.lineCap = 'round';
-      ctx.setLineDash([2, 4]);
-      ctx.stroke();
-      ctx.restore();
     }
 
     _createAircraftTarget() {
@@ -3216,7 +3179,6 @@ class HouseCard extends HTMLElement {
           @keyframes pulse-3 { 0% { transform: scale(0.9); opacity: 0.4; } 50% { transform: scale(1.2); opacity: 0.7; } 100% { transform: scale(0.9); opacity: 0.4; } }
 
           canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
-          canvas.aircraft-canvas { z-index: 2; }
 
           .aircraft-interaction-layer {
               position: absolute;
@@ -3743,7 +3705,6 @@ class HouseCard extends HTMLElement {
         <div class="card">
           <div class="sky-gradient-layer"></div>
           <div class="bg-image"></div>
-        <canvas id="aircraftCanvas" class="aircraft-canvas"></canvas>
           <div class="gradient-layer"></div>
           <div class="dim-layer"></div>
           <div class="window-lights-layer"></div>
@@ -3810,8 +3771,6 @@ class HouseCard extends HTMLElement {
           <div class="badges-layer"></div>
         </div>
       `;
-      this._aircraftCanvas = this.shadowRoot.getElementById('aircraftCanvas');
-      this._aircraftCtx = this._aircraftCanvas.getContext('2d');
       this._aircraftLayer = this.shadowRoot.getElementById('aircraftInteractionLayer');
       this._aircraftDialogLayer = this.shadowRoot.getElementById('aircraftDialogLayer');
       this._aircraftTargets = new Map();
@@ -3857,10 +3816,6 @@ class HouseCard extends HTMLElement {
       if (card) {
         this._canvas.width = card.clientWidth;
         this._canvas.height = card.clientHeight;
-        if (this._aircraftCanvas) {
-          this._aircraftCanvas.width = card.clientWidth;
-          this._aircraftCanvas.height = card.clientHeight;
-        }
       }
     }
 

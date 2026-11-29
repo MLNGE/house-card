@@ -336,6 +336,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.11
+- Remove the dotted contrail trail drawn behind live aircraft markers
+
 ### v1.43.10
 - Soften aircraft markers against the background while keeping hover and keyboard-focus states clear
 
