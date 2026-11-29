@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.14
+ * @version 1.43.15
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -3866,7 +3866,8 @@ class HouseCard extends HTMLElement {
       if (wState === 'fog' || (isNight && ['rainy','cloudy'].includes(wState))) this._drawFog(moveSpeed);
 
       if ((wState && !['clear-night','sunny'].includes(wState)) || coverage > 20) {
-         let density = 1; if(coverage>50) density=1.5; if(coverage>80) density=2;
+         const clampedCoverage = Math.min(100, Math.max(0, coverage));
+         const density = 1 + clampedCoverage / 100;
          this._drawClouds(windDirX, moveSpeed, density);
       }
       if (['rainy','pouring','lightning','lightning-rainy'].includes(wState)) {

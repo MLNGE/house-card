@@ -338,6 +338,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.15
+- Scale cloud density linearly with cloud coverage (5 clouds at 0%, 10 at 100%) instead of stepped thresholds
+
 ### v1.43.14
 - Rescale the shooting-star frequency, seasonal particle density, and rain intensity sliders to a 0-10 range with the previous default at 10, enabling much finer low-end control
 - Note: existing explicit values for these three options are interpreted on the new 0-10 scale and must be rescaled
