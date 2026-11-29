@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.19
+ * @version 2.0.0
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -27,6 +27,20 @@
 
 const DEFAULT_IMAGE_PATH = "/local/house-card-images/";
 const LEGACY_IMAGE_PATH = "/local/community/house-card/images/";
+const RAIN_STATES = new Set(['rainy', 'pouring', 'hail']);
+const SNOW_STATES = new Set(['snowy', 'snowy-rainy']);
+const LIGHTNING_STATES = new Set(['lightning', 'lightning-rainy']);
+const FOG_STATES = new Set(['fog']);
+const CLOUD_STATES = new Set([
+    'partlycloudy', 'cloudy', 'rainy', 'pouring', 'hail', 'lightning', 'lightning-rainy',
+    'snowy', 'snowy-rainy', 'fog', 'windy', 'windy-variant', 'exceptional'
+]);
+const NUMERIC_CONFIG_KEYS = [
+    'scale', 'background_zoom', 'badge_opacity', 'image_x_offset', 'image_y_offset',
+    'moon_position_x', 'moon_position_y', 'moon_size', 'sun_position_x', 'sun_position_y',
+    'sun_size', 'aurora_intensity', 'rain_intensity', 'seasonal_particle_density',
+    'shooting_star_frequency', 'thermostat_x', 'thermostat_y'
+];
 const POWER_STATION_SUFFIXES = [
     { suffix: "ac_charge_limit", domain: "number", label: "AC Charge Limit", icon: "mdi:current-ac" },
     { suffix: "ac_input_power", domain: "sensor", label: "AC Input", icon: "mdi:power-plug" },
@@ -64,18 +78,27 @@ class HouseCard extends HTMLElement {
       this._hass = null;
       this._config = {};
       this._animationFrame = null;
+      this._idleTimer = null;
+      this._lastFrameAt = 0;
       this._canvas = null;
       this._ctx = null;
+      this._canvasWidth = 0;
+      this._canvasHeight = 0;
+      this._canvasDpr = 0;
       this._resizeObserver = null;
+      this._reduceMotion = false;
+      this._motionQuery = null;
+      this._handleMotionChange = null;
       
-      this._particles = []; this._clouds = []; this._stars = []; this._fogParticles = [];
+      this._rainParticles = []; this._snowParticles = []; this._clouds = []; this._stars = []; this._fogParticles = [];
+      this._rainAccumulator = 0; this._snowAccumulator = 0; this._fogAccumulator = 0; this._cloudAccumulator = 0;
       this._cloudDensity = 0; this._fogLevel = 0;
       this._cloudsPrimed = false;
       this._lightningTimer = 0; this._flashOpacity = 0; this._lightningBolt = null;
       
       // Shooting stars
       this._shootingStars = [];
-      this._shootingStarTimer = 0;
+      this._shootingStarCooldown = 0;
       
       // Aurora borealis
       this._auroraWaves = [];
@@ -84,6 +107,7 @@ class HouseCard extends HTMLElement {
       
       // Seasonal particles (leaves, petals)
       this._seasonalParticles = [];
+      this._seasonalAccumulator = 0;
       
       // Moon tracking
       this._moonGlowPhase = 0;
@@ -95,6 +119,19 @@ class HouseCard extends HTMLElement {
       // Sky gradient caching
       this._lastSunElevation = null;
       this._cachedSkyGradient = null;
+
+      // Environment (wind, coverage, sun) caching
+      this._env = null;
+      this._envAt = 0;
+
+      // Background image selection caching
+      this._imageKey = null;
+      this._imageCandidates = null;
+      this._imageRequestId = 0;
+
+      // Rendering caches
+      this._spriteCache = new Map();
+      this._warnedEntities = new Set();
       
       // Badge update throttling
       this._lastBadgeData = null;
@@ -191,18 +228,59 @@ class HouseCard extends HTMLElement {
       };
     }
 
-    // --- Enable Full Width in Sections View ---
-    getLayoutOptions() {
+    // --- Layout metadata for Sections and Masonry views ---
+    getCardSize() {
+        return 8;
+    }
+
+    getGridOptions() {
         return {
-            grid_columns: 4,
-            grid_rows: 3,
+            columns: 12,
+            rows: 8,
+            min_columns: 6,
+            min_rows: 4
         };
     }
-  
+
+    _validateConfig(config) {
+        if (config !== undefined && config !== null && (typeof config !== 'object' || Array.isArray(config))) {
+            throw new Error('house-card: configuration must be a YAML object.');
+        }
+        const incomingConfig = config || {};
+        ['rooms', 'window_lights', 'nav_links', 'decorations'].forEach((key) => {
+            if (incomingConfig[key] !== undefined && !Array.isArray(incomingConfig[key])) {
+                console.warn(`house-card: "${key}" must be a list; ignoring the configured value.`);
+            }
+        });
+        NUMERIC_CONFIG_KEYS.forEach((key) => {
+            if (incomingConfig[key] !== undefined && !Number.isFinite(Number(incomingConfig[key]))) {
+                console.warn(`house-card: "${key}" must be a number.`);
+            }
+        });
+        if (incomingConfig.image_path !== undefined && typeof incomingConfig.image_path !== 'string') {
+            console.warn('house-card: "image_path" must be a string.');
+        }
+    }
+
         setConfig(config) {
+            this._validateConfig(config);
             const incomingConfig = config || {};
-            const normalizedConfig = { ...this.constructor.getStubConfig(), ...incomingConfig };
+            const defaults = this.constructor.getStubConfig();
+            const normalizedConfig = { ...defaults, ...incomingConfig };
             normalizedConfig.rooms = Array.isArray(incomingConfig.rooms) ? incomingConfig.rooms : [];
+            ['window_lights', 'nav_links', 'decorations'].forEach((key) => {
+                if (!Array.isArray(normalizedConfig[key])) {
+                    normalizedConfig[key] = Array.isArray(defaults[key]) ? defaults[key] : [];
+                }
+            });
+            NUMERIC_CONFIG_KEYS.forEach((key) => {
+                if (incomingConfig[key] !== undefined && !Number.isFinite(Number(incomingConfig[key]))) {
+                    normalizedConfig[key] = defaults[key];
+                }
+            });
+            if (incomingConfig.image_path !== undefined && typeof incomingConfig.image_path !== 'string') {
+                normalizedConfig.image_path = defaults.image_path;
+            }
             if (normalizedConfig.power_station_device_id && typeof normalizedConfig.power_station_device_id === 'object') {
                 normalizedConfig.power_station_device_id = normalizedConfig.power_station_device_id.device_id || normalizedConfig.power_station_device_id.id || null;
             }
@@ -213,6 +291,13 @@ class HouseCard extends HTMLElement {
                 normalizedConfig.image_path = normalizedConfig.image;
             }
             this._config = normalizedConfig;
+            this._imageKey = null;
+            this._imageCandidates = null;
+            this._imageRequestId++;
+            this._env = null;
+            this._envAt = 0;
+            this._lastSunElevation = null;
+            this._reduceMotion = this._prefersReducedMotion();
             this._decorationsRendered = false; // Reset so decorations re-render on config change
             this._lastPowerStationData = null;
             this._lastPowerStationPos = null;
@@ -237,6 +322,17 @@ class HouseCard extends HTMLElement {
       }
       // Listen for tab visibility changes
       document.addEventListener('visibilitychange', this._handleVisibilityChange);
+      this._reduceMotion = this._prefersReducedMotion();
+      if (!this._motionQuery) {
+        this._motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+        if (this._motionQuery?.addEventListener) {
+          this._handleMotionChange = (event) => {
+            this._reduceMotion = event.matches;
+            this._ensureAnimation();
+          };
+          this._motionQuery.addEventListener('change', this._handleMotionChange);
+        }
+      }
       
       // IntersectionObserver to detect when card is visible in viewport
       // This handles HA view switching better than visibility events
@@ -271,6 +367,11 @@ class HouseCard extends HTMLElement {
       this._updateDehumidifierFanVisibility();
       this._stopAnimation();
       document.removeEventListener('visibilitychange', this._handleVisibilityChange);
+      if (this._motionQuery?.removeEventListener && this._handleMotionChange) {
+        this._motionQuery.removeEventListener('change', this._handleMotionChange);
+      }
+      this._motionQuery = null;
+      this._handleMotionChange = null;
     }
 
     _onVisibilityChange() {
@@ -295,6 +396,11 @@ class HouseCard extends HTMLElement {
         cancelAnimationFrame(this._animationFrame);
         this._animationFrame = null;
       }
+      if (this._idleTimer) {
+        clearTimeout(this._idleTimer);
+        this._idleTimer = null;
+      }
+      this._lastFrameAt = 0;
     }
 
     _restartAnimation() {
@@ -360,10 +466,48 @@ class HouseCard extends HTMLElement {
     // DATA UPDATES & STATE MANAGEMENT
     // ───────────────────────────────────────────────────────────────────────────
 
+    _warnMissingEntities() {
+      const candidates = [
+        ['weather_entity', this._config.weather_entity],
+        ['season_entity', this._config.season_entity],
+        ['sun_entity', this._config.sun_entity],
+        ['moon_entity', this._config.moon_entity],
+        ['cloud_coverage_entity', this._config.cloud_coverage_entity],
+        ['wind_speed_entity', this._config.wind_speed_entity],
+        ['wind_direction_entity', this._config.wind_direction_entity],
+        ['aurora_entity', this._config.aurora_entity],
+        ['aircraft_entity', this._config.aircraft_entity]
+      ];
+      candidates.forEach(([key, entityId]) => {
+        if (!entityId || this._hass.states[entityId]) return;
+        if (this._warnedEntities.has(entityId)) return;
+        this._warnedEntities.add(entityId);
+        console.warn(`house-card: ${key} "${entityId}" was not found in Home Assistant.`);
+      });
+    }
+
     _updateData() {
       if (!this._hass || !this.shadowRoot.querySelector('.card')) return;
 
-      const newImageCandidates = this._calculateImage();
+      this._warnMissingEntities();
+
+      const imageKey = [
+        this._config.image_path,
+        this._config.test_time_of_day,
+        this._config.test_season_state,
+        this._config.test_weather_state,
+        this._hass.states[this._config.sun_entity || 'sun.sun']?.state,
+        this._hass.states[this._config.season_entity]?.state,
+        this._hass.states[this._config.weather_entity]?.state,
+        new Date().getMonth() + 1,
+        new Date().getDate(),
+        this._currentImageUrl?.startsWith(LEGACY_IMAGE_PATH) ? 'legacy' : 'default'
+      ].join('|');
+      if (imageKey !== this._imageKey) {
+        this._imageKey = imageKey;
+        this._imageCandidates = this._calculateImage();
+      }
+      const newImageCandidates = this._imageCandidates || this._calculateImage();
       const newImage = newImageCandidates[0];
 
       if (this._currentImageUrl !== newImage || 
@@ -380,10 +524,13 @@ class HouseCard extends HTMLElement {
 
           const bgEl = this.shadowRoot.querySelector('.bg-image');
           if (bgEl) {
+              const requestId = ++this._imageRequestId;
               const loadImage = (index) => {
                   const candidate = newImageCandidates[index];
+                  if (requestId !== this._imageRequestId) return;
                   const img = new Image();
                   img.onload = () => {
+                      if (requestId !== this._imageRequestId) return;
                       this._currentImageUrl = candidate;
                       bgEl.style.backgroundImage = `url('${candidate}')`;
                       const xOffset = this._config.image_x_offset || 0;
@@ -394,6 +541,7 @@ class HouseCard extends HTMLElement {
                       bgEl.style.setProperty('--background-zoom', bgZoom);
                   };
                   img.onerror = () => {
+                      if (requestId !== this._imageRequestId) return;
                       if (index + 1 < newImageCandidates.length) {
                           loadImage(index + 1);
                       }
@@ -440,12 +588,11 @@ class HouseCard extends HTMLElement {
       this._handleGamingMode();
       this._handleDayNight();
       this._updateAircraft();
-      
-      // Start animation if not running and card is visible
-      if (!this._animationFrame && this._canvas && this._ctx && this._isVisible && !document.hidden) {
-        if (this._stars.length === 0) this._initStars();
-        this._animate();
-      }
+
+      // Refresh environment snapshots and restart rendering after state changes
+      this._envAt = 0;
+      this._reduceMotion = this._prefersReducedMotion();
+      this._ensureAnimation();
     }
 
     _parseAircraftBounds(bounds) {
@@ -616,8 +763,8 @@ class HouseCard extends HTMLElement {
     }
 
     _drawAircraft(timestamp) {
-      const width = this._canvas.width;
-      const height = this._canvas.height;
+      const width = this._canvasWidth;
+      const height = this._canvasHeight;
       const bounds = this._aircraftBounds;
       if (!bounds || width <= 0 || height <= 0 || this._aircraftFlights.length === 0) {
         this._updateAircraftTargets([], width, height);
@@ -2413,28 +2560,59 @@ class HouseCard extends HTMLElement {
         return null;
     }
 
+    _clampCoverage(value) {
+        const numeric = Number(value);
+        return Number.isFinite(numeric) ? Math.min(100, Math.max(0, numeric)) : 0;
+    }
+
+    _normalizeWindSpeed(value, unit) {
+        const speed = parseFloat(value);
+        if (!Number.isFinite(speed)) return null;
+        const normalizedUnit = String(unit || '').trim().toLowerCase();
+        if (normalizedUnit === 'm/s' || normalizedUnit === 'mps') return speed * 3.6;
+        if (normalizedUnit === 'mph') return speed * 1.609344;
+        if (normalizedUnit === 'kn' || normalizedUnit === 'knots' || normalizedUnit === 'kt') return speed * 1.852;
+        if (normalizedUnit === 'ft/s' || normalizedUnit === 'fps') return speed * 1.09728;
+        return speed;
+    }
+
     _getWindData() {
         let speed = 10, bearing = 270;
-        if(this._config.wind_speed_entity && this._hass.states[this._config.wind_speed_entity]) 
-            speed = parseFloat(this._hass.states[this._config.wind_speed_entity].state);
-        else if(this._hass.states[this._config.weather_entity]?.attributes?.wind_speed) 
-            speed = parseFloat(this._hass.states[this._config.weather_entity].attributes.wind_speed);
+        const weatherAttrs = this._hass.states[this._config.weather_entity]?.attributes;
+        const speedEntity = this._config.wind_speed_entity
+            ? this._hass.states[this._config.wind_speed_entity]
+            : null;
+        if (speedEntity) {
+            const normalized = this._normalizeWindSpeed(speedEntity.state, speedEntity.attributes?.unit_of_measurement);
+            if (normalized !== null) speed = normalized;
+        } else if (weatherAttrs?.wind_speed !== undefined) {
+            // Home Assistant weather entities report wind speed in km/h.
+            const normalized = this._normalizeWindSpeed(weatherAttrs.wind_speed, 'km/h');
+            if (normalized !== null) speed = normalized;
+        }
 
-        if(this._config.wind_direction_entity && this._hass.states[this._config.wind_direction_entity]) 
-            bearing = parseFloat(this._hass.states[this._config.wind_direction_entity].state);
-        else if(this._hass.states[this._config.weather_entity]?.attributes?.wind_bearing) 
-            bearing = parseFloat(this._hass.states[this._config.weather_entity].attributes.wind_bearing);
-            
-        return { speed: isNaN(speed)?5:speed, bearing: isNaN(bearing)?270:bearing };
+        const bearingEntity = this._config.wind_direction_entity
+            ? this._hass.states[this._config.wind_direction_entity]
+            : null;
+        const bearingSource = bearingEntity ? parseFloat(bearingEntity.state) : NaN;
+        if (Number.isFinite(bearingSource)) bearing = bearingSource;
+        else if (weatherAttrs?.wind_bearing !== undefined) {
+            const attributeBearing = parseFloat(weatherAttrs.wind_bearing);
+            if (Number.isFinite(attributeBearing)) bearing = attributeBearing;
+        }
+
+        return { speed: Number.isFinite(speed) ? speed : 5, bearing: Number.isFinite(bearing) ? bearing : 270 };
     }
 
     _getCloudCoverage() {
         const cloudEnt = this._config.cloud_coverage_entity;
         if (cloudEnt && this._hass.states[cloudEnt]) {
             const val = parseFloat(this._hass.states[cloudEnt].state);
-            return isNaN(val) ? 0 : val;
+            return Number.isFinite(val) ? this._clampCoverage(val) : 0;
         }
-        return 0;
+        const attributeCoverage = this._hass.states[this._config.weather_entity]?.attributes?.cloud_coverage;
+        const value = parseFloat(attributeCoverage);
+        return Number.isFinite(value) ? this._clampCoverage(value) : 0;
     }
 
     _getSunElevation() {
@@ -2559,7 +2737,7 @@ class HouseCard extends HTMLElement {
         return { topColor, horizonColor, bottomColor };
     }
 
-    _updateSkyGradient() {
+    _updateSkyGradient(sunElevation) {
         const skyLayer = this.shadowRoot.querySelector('.sky-gradient-layer');
         if (!skyLayer) return;
         
@@ -2570,7 +2748,7 @@ class HouseCard extends HTMLElement {
             return;
         }
         
-        const elevation = this._getSunElevation();
+        const elevation = sunElevation !== undefined ? sunElevation : this._getSunElevation();
         
         // Cache gradient if elevation hasn't changed significantly (throttle updates)
         if (this._lastSunElevation !== null && 
@@ -2657,253 +2835,239 @@ class HouseCard extends HTMLElement {
         return { name, illumination, phaseValue };
     }
 
-    _drawMoon(cloudCoverage) {
-        const sunEnt = this._config.sun_entity || 'sun.sun';
-        const isNight = this._hass.states[sunEnt]?.state === 'below_horizon';
+    _drawMoon(cloudCoverage, dt = 1, isNight) {
+        if (isNight === undefined) {
+            const sunEnt = this._config.sun_entity || 'sun.sun';
+            isNight = this._hass.states[sunEnt]?.state === 'below_horizon';
+        }
         if (!isNight) return; // Only draw moon at night
-        
+
         const phaseData = this._getMoonPhase();
         const phaseName = phaseData.name || phaseData;
         const illumination = phaseData.illumination ?? 0.5;
-        
+
         if (phaseName === 'new_moon') return; // New moon is not visible
-        
-        const posX = (this._config.moon_position_x ?? 85) / 100 * this._canvas.width;
-        const posY = (this._config.moon_position_y ?? 15) / 100 * this._canvas.height;
+
+        const posX = (this._config.moon_position_x ?? 85) / 100 * this._canvasWidth;
+        const posY = (this._config.moon_position_y ?? 15) / 100 * this._canvasHeight;
         const baseSize = 18 * (this._config.moon_size ?? 1.0);
-        
+
         // Cloud occlusion - reduce visibility when cloudy
-        const cloudOcclusion = Math.max(0, 1 - (cloudCoverage / 100) * 0.8);
+        const cloudOcclusion = Math.max(0, 1 - (this._clampCoverage(cloudCoverage) / 100) * 0.8);
         if (cloudOcclusion <= 0.1) return;
-        
+
         this._ctx.save();
         this._ctx.globalAlpha = cloudOcclusion;
-        
+
         // Draw glow first (behind the moon)
         if (this._config.moon_glow !== false) {
-            this._drawMoonGlow(posX, posY, baseSize, phaseName, illumination);
+            this._drawMoonGlow(posX, posY, baseSize, phaseName, illumination, dt);
+            this._ctx.globalAlpha = cloudOcclusion;
         }
-        
-        // Draw moon base (lit portion)
-        this._ctx.beginPath();
-        this._ctx.arc(posX, posY, baseSize, 0, Math.PI * 2);
-        
-        // Moon surface gradient
-        const surfaceGrad = this._ctx.createRadialGradient(
-            posX - baseSize * 0.3, posY - baseSize * 0.3, 0,
-            posX, posY, baseSize
-        );
-        surfaceGrad.addColorStop(0, '#FFFEF0');
-        surfaceGrad.addColorStop(0.5, '#F5F5DC');
-        surfaceGrad.addColorStop(1, '#E8E4D4');
-        this._ctx.fillStyle = surfaceGrad;
-        this._ctx.fill();
-        
+
+        // Moon surface
+        const surfaceSprite = this._getSprite('moon-surface', 256, (ctx, s) => {
+            const center = s / 2;
+            const gradient = ctx.createRadialGradient(
+                center - center * 0.3, center - center * 0.3, 0,
+                center, center, center
+            );
+            gradient.addColorStop(0, '#FFFEF0');
+            gradient.addColorStop(0.5, '#F5F5DC');
+            gradient.addColorStop(1, '#E8E4D4');
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(center, center, center, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        this._ctx.drawImage(surfaceSprite, posX - baseSize, posY - baseSize, baseSize * 2, baseSize * 2);
+
         // Draw subtle crater texture
         this._drawMoonCraters(posX, posY, baseSize);
-        
+
         // Draw phase shadow using actual illumination
         this._drawPhaseShadow(posX, posY, baseSize, phaseName, illumination);
-        
+
         this._ctx.restore();
     }
 
-    _drawMoonGlow(x, y, size, phase, illumination = 0.5) {
+    _drawMoonGlow(x, y, size, phase, illumination = 0.5, dt = 1) {
         // Animate glow intensity
-        this._moonGlowPhase += 0.02;
+        if (!this._reduceMotion) this._moonGlowPhase += 0.02 * dt;
         const glowPulse = 1 + Math.sin(this._moonGlowPhase) * 0.1;
-        
+
         // Glow intensity based on actual illumination (0.2 to 0.6 range)
         const glowIntensity = 0.2 + illumination * 0.4;
-        
-        // Outer glow
-        const outerGlow = this._ctx.createRadialGradient(x, y, size * 0.5, x, y, size * 4 * glowPulse);
-        outerGlow.addColorStop(0, `rgba(255, 255, 240, ${glowIntensity * 0.5})`);
-        outerGlow.addColorStop(0.4, `rgba(230, 230, 200, ${glowIntensity * 0.2})`);
-        outerGlow.addColorStop(1, 'rgba(200, 200, 180, 0)');
-        
-        this._ctx.fillStyle = outerGlow;
-        this._ctx.beginPath();
-        this._ctx.arc(x, y, size * 4 * glowPulse, 0, Math.PI * 2);
-        this._ctx.fill();
-        
-        // Inner halo
-        const innerGlow = this._ctx.createRadialGradient(x, y, size, x, y, size * 1.8);
-        innerGlow.addColorStop(0, `rgba(255, 255, 245, ${glowIntensity})`);
-        innerGlow.addColorStop(1, 'rgba(255, 255, 240, 0)');
-        
-        this._ctx.fillStyle = innerGlow;
-        this._ctx.beginPath();
-        this._ctx.arc(x, y, size * 1.8, 0, Math.PI * 2);
-        this._ctx.fill();
+
+        const outerGlow = this._getRadialSprite('moon-outer', [
+            [0, 'rgba(255, 255, 240, 1)'],
+            [0.4, 'rgba(230, 230, 200, 0.4)'],
+            [1, 'rgba(200, 200, 180, 0)']
+        ], 0.125);
+        this._drawSprite(outerGlow, x, y, size * 4 * glowPulse, glowIntensity * 0.5);
+
+        const innerGlow = this._getRadialSprite('moon-inner', [
+            [0, 'rgba(255, 255, 245, 1)'],
+            [1, 'rgba(255, 255, 240, 0)']
+        ], 0.5556);
+        this._drawSprite(innerGlow, x, y, size * 1.8, glowIntensity);
     }
 
-    _drawSun(cloudCoverage) {
-        const sunEnt = this._config.sun_entity || 'sun.sun';
-        const isDay = this._hass.states[sunEnt]?.state === 'above_horizon';
+    _drawSun(cloudCoverage, dt = 1, isDay) {
+        if (isDay === undefined) {
+            const sunEnt = this._config.sun_entity || 'sun.sun';
+            isDay = this._hass.states[sunEnt]?.state === 'above_horizon';
+        }
         if (!isDay) return; // Only draw sun during daytime
-        
-        const posX = (this._config.sun_position_x ?? 15) / 100 * this._canvas.width;
-        const posY = (this._config.sun_position_y ?? 20) / 100 * this._canvas.height;
+
+        const posX = (this._config.sun_position_x ?? 15) / 100 * this._canvasWidth;
+        const posY = (this._config.sun_position_y ?? 20) / 100 * this._canvasHeight;
         const baseSize = 22 * (this._config.sun_size ?? 1.0);
-        
+
         // Cloud occlusion - reduce visibility when cloudy
-        const cloudOcclusion = Math.max(0.15, 1 - (cloudCoverage / 100) * 0.85);
+        const cloudOcclusion = Math.max(0.15, 1 - (this._clampCoverage(cloudCoverage) / 100) * 0.85);
         if (cloudOcclusion <= 0.1) return;
-        
+
         this._ctx.save();
         this._ctx.globalAlpha = cloudOcclusion;
-        
+
         // Draw atmospheric light rays first (behind everything)
         if (this._config.sun_rays !== false) {
-            this._drawSunRays(posX, posY, baseSize);
+            this._drawSunRays(posX, posY, baseSize, dt);
+            this._ctx.globalAlpha = cloudOcclusion;
         }
-        
+
         // Draw glow and atmospheric haze
         if (this._config.sun_glow !== false) {
-            this._drawSunGlow(posX, posY, baseSize);
+            this._drawSunGlow(posX, posY, baseSize, dt);
+            this._ctx.globalAlpha = cloudOcclusion;
         }
-        
-        // Draw realistic sun body with atmospheric corona
+
         // Outer corona - subtle atmospheric scattering
-        const coronaGrad = this._ctx.createRadialGradient(posX, posY, baseSize * 0.95, posX, posY, baseSize * 1.15);
-        coronaGrad.addColorStop(0, 'rgba(255, 242, 230, 0)');
-        coronaGrad.addColorStop(0.5, 'rgba(255, 225, 180, 0.4)');
-        coronaGrad.addColorStop(1, 'rgba(255, 200, 120, 0.2)');
-        this._ctx.fillStyle = coronaGrad;
-        this._ctx.beginPath();
-        this._ctx.arc(posX, posY, baseSize * 1.15, 0, Math.PI * 2);
-        this._ctx.fill();
-        
+        const corona = this._getRadialSprite('sun-corona', [
+            [0, 'rgba(255, 242, 230, 0)'],
+            [0.5, 'rgba(255, 225, 180, 0.4)'],
+            [1, 'rgba(255, 200, 120, 0.2)']
+        ], 0.8261);
+        this._drawSprite(corona, posX, posY, baseSize * 1.15, 1);
+        this._ctx.globalAlpha = cloudOcclusion;
+
         // Main sun body - realistic solar disk
-        const sunGrad = this._ctx.createRadialGradient(
-            posX - baseSize * 0.15, posY - baseSize * 0.15, 0,
-            posX, posY, baseSize
-        );
-        // Bright white-yellow core transitioning to warmer edges
-        sunGrad.addColorStop(0, '#FFFEF8');      // Nearly pure white center
-        sunGrad.addColorStop(0.4, '#FFFAED');    // Soft cream
-        sunGrad.addColorStop(0.7, '#FFEDBB');    // Warm pale yellow
-        sunGrad.addColorStop(0.9, '#FFE082');    // Golden edge
-        sunGrad.addColorStop(1, 'rgba(255, 210, 100, 0.95)'); // Soft atmospheric edge
-        
-        this._ctx.fillStyle = sunGrad;
-        this._ctx.beginPath();
-        this._ctx.arc(posX, posY, baseSize, 0, Math.PI * 2);
-        this._ctx.fill();
-        
+        const sunBody = this._getSprite('sun-body', 256, (ctx, s) => {
+            const center = s / 2;
+            const gradient = ctx.createRadialGradient(
+                center - center * 0.15, center - center * 0.15, 0,
+                center, center, center
+            );
+            gradient.addColorStop(0, '#FFFEF8');
+            gradient.addColorStop(0.4, '#FFFAED');
+            gradient.addColorStop(0.7, '#FFEDBB');
+            gradient.addColorStop(0.9, '#FFE082');
+            gradient.addColorStop(1, 'rgba(255, 210, 100, 0.95)');
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(center, center, center, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        this._ctx.drawImage(sunBody, posX - baseSize, posY - baseSize, baseSize * 2, baseSize * 2);
+
         // Soft edge blur for atmospheric blending
-        this._ctx.globalCompositeOperation = 'source-over';
-        const edgeBlur = this._ctx.createRadialGradient(posX, posY, baseSize * 0.88, posX, posY, baseSize * 1.02);
-        edgeBlur.addColorStop(0, 'rgba(255, 250, 235, 0)');
-        edgeBlur.addColorStop(0.6, 'rgba(255, 240, 210, 0.15)');
-        edgeBlur.addColorStop(1, 'rgba(255, 230, 180, 0)');
-        this._ctx.fillStyle = edgeBlur;
-        this._ctx.beginPath();
-        this._ctx.arc(posX, posY, baseSize * 1.02, 0, Math.PI * 2);
-        this._ctx.fill();
-        
+        const edgeBlur = this._getRadialSprite('sun-edge', [
+            [0, 'rgba(255, 250, 235, 0)'],
+            [0.6, 'rgba(255, 240, 210, 0.15)'],
+            [1, 'rgba(255, 230, 180, 0)']
+        ], 0.8627);
+        this._drawSprite(edgeBlur, posX, posY, baseSize * 1.02, 1);
+
         this._ctx.restore();
     }
 
-    _drawSunGlow(x, y, size) {
+    _drawSunGlow(x, y, size, dt = 1) {
         // Subtle breathing animation for atmospheric effect
-        this._sunGlowPhase += 0.008;
+        if (!this._reduceMotion) this._sunGlowPhase += 0.008 * dt;
         const atmospherePulse = 1 + Math.sin(this._sunGlowPhase) * 0.03;
-        
-        // Extended atmospheric glow - very subtle and diffuse
-        const farGlow = this._ctx.createRadialGradient(x, y, size * 1.5, x, y, size * 6 * atmospherePulse);
-        farGlow.addColorStop(0, 'rgba(255, 248, 225, 0.12)');
-        farGlow.addColorStop(0.2, 'rgba(255, 242, 200, 0.08)');
-        farGlow.addColorStop(0.4, 'rgba(255, 235, 180, 0.05)');
-        farGlow.addColorStop(0.7, 'rgba(255, 220, 150, 0.02)');
-        farGlow.addColorStop(1, 'rgba(255, 210, 130, 0)');
-        
-        this._ctx.fillStyle = farGlow;
-        this._ctx.beginPath();
-        this._ctx.arc(x, y, size * 6 * atmospherePulse, 0, Math.PI * 2);
-        this._ctx.fill();
-        
-        // Mid-range atmospheric scattering
-        const midGlow = this._ctx.createRadialGradient(x, y, size * 1.2, x, y, size * 3.5);
-        midGlow.addColorStop(0, 'rgba(255, 250, 235, 0.18)');
-        midGlow.addColorStop(0.3, 'rgba(255, 245, 215, 0.12)');
-        midGlow.addColorStop(0.6, 'rgba(255, 238, 190, 0.06)');
-        midGlow.addColorStop(1, 'rgba(255, 225, 165, 0)');
-        
-        this._ctx.fillStyle = midGlow;
-        this._ctx.beginPath();
-        this._ctx.arc(x, y, size * 3.5, 0, Math.PI * 2);
-        this._ctx.fill();
-        
-        // Close atmospheric halo - brightest layer
-        const nearGlow = this._ctx.createRadialGradient(x, y, size * 1.1, x, y, size * 2);
-        nearGlow.addColorStop(0, 'rgba(255, 252, 245, 0.25)');
-        nearGlow.addColorStop(0.5, 'rgba(255, 248, 225, 0.15)');
-        nearGlow.addColorStop(1, 'rgba(255, 240, 200, 0)');
-        
-        this._ctx.fillStyle = nearGlow;
-        this._ctx.beginPath();
-        this._ctx.arc(x, y, size * 2, 0, Math.PI * 2);
-        this._ctx.fill();
+
+        const farGlow = this._getRadialSprite('sun-far', [
+            [0, 'rgba(255, 248, 225, 0.12)'],
+            [0.2, 'rgba(255, 242, 200, 0.08)'],
+            [0.4, 'rgba(255, 235, 180, 0.05)'],
+            [0.7, 'rgba(255, 220, 150, 0.02)'],
+            [1, 'rgba(255, 210, 130, 0)']
+        ], 0.25);
+        this._drawSprite(farGlow, x, y, size * 6 * atmospherePulse, 1);
+
+        const midGlow = this._getRadialSprite('sun-mid', [
+            [0, 'rgba(255, 250, 235, 0.18)'],
+            [0.3, 'rgba(255, 245, 215, 0.12)'],
+            [0.6, 'rgba(255, 238, 190, 0.06)'],
+            [1, 'rgba(255, 225, 165, 0)']
+        ], 0.3429);
+        this._drawSprite(midGlow, x, y, size * 3.5, 1);
+
+        const nearGlow = this._getRadialSprite('sun-near', [
+            [0, 'rgba(255, 252, 245, 0.25)'],
+            [0.5, 'rgba(255, 248, 225, 0.15)'],
+            [1, 'rgba(255, 240, 200, 0)']
+        ], 0.55);
+        this._drawSprite(nearGlow, x, y, size * 2, 1);
     }
 
-    _drawSunRays(x, y, size) {
+    _getSunRaysSprite() {
+        const referenceSize = 40;
+        return this._getSprite('sun-rays', 512, (ctx, s) => {
+            const center = s / 2;
+            ctx.translate(center, center);
+
+            // Outer haze layers - very subtle and diffuse
+            for (let layer = 0; layer < 3; layer++) {
+                const layerSize = referenceSize * (2 + layer * 1.5);
+                const layerOpacity = 0.015 - layer * 0.003;
+                const hazeGrad = ctx.createRadialGradient(0, 0, referenceSize * 1.2, 0, 0, layerSize);
+                hazeGrad.addColorStop(0, `rgba(255, 250, 235, ${layerOpacity * 1.5})`);
+                hazeGrad.addColorStop(0.3, `rgba(255, 245, 220, ${layerOpacity * 1.0})`);
+                hazeGrad.addColorStop(0.6, `rgba(255, 240, 205, ${layerOpacity * 0.6})`);
+                hazeGrad.addColorStop(1, 'rgba(255, 235, 190, 0)');
+                ctx.fillStyle = hazeGrad;
+                ctx.beginPath();
+                ctx.arc(0, 0, layerSize, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Very subtle directional haze (not distinct rays)
+            const numDirections = 12;
+            for (let i = 0; i < numDirections; i++) {
+                const angle = (i / numDirections) * Math.PI * 2;
+                const hazeLength = referenceSize * 3.5;
+                ctx.save();
+                ctx.rotate(angle);
+                const dirGrad = ctx.createLinearGradient(referenceSize * 1.1, 0, referenceSize * 1.1 + hazeLength, 0);
+                dirGrad.addColorStop(0, 'rgba(255, 248, 230, 0.012)');
+                dirGrad.addColorStop(0.5, 'rgba(255, 243, 215, 0.006)');
+                dirGrad.addColorStop(1, 'rgba(255, 238, 200, 0)');
+                const hazeSpread = referenceSize * 2;
+                ctx.beginPath();
+                ctx.moveTo(referenceSize * 1.1, -hazeSpread * 0.5);
+                ctx.lineTo(referenceSize * 1.1 + hazeLength, -hazeSpread);
+                ctx.lineTo(referenceSize * 1.1 + hazeLength, hazeSpread);
+                ctx.lineTo(referenceSize * 1.1, hazeSpread * 0.5);
+                ctx.closePath();
+                ctx.fillStyle = dirGrad;
+                ctx.fill();
+                ctx.restore();
+            }
+        });
+    }
+
+    _drawSunRays(x, y, size, dt = 1) {
         // Very slow rotation for subtle movement
-        this._sunRayRotation += 0.0005;
-        
-        // Create multiple layers of soft hazes instead of distinct rays
+        if (!this._reduceMotion) this._sunRayRotation += 0.0005 * dt;
+
+        const sprite = this._getSunRaysSprite();
+        const scale = size / 40;
         this._ctx.save();
         this._ctx.translate(x, y);
         this._ctx.rotate(this._sunRayRotation);
-        
-        // Outer haze layer - very subtle and diffuse
-        for (let layer = 0; layer < 3; layer++) {
-            const layerSize = size * (2 + layer * 1.5);
-            const layerOpacity = 0.015 - layer * 0.003;
-            
-            const hazeGrad = this._ctx.createRadialGradient(0, 0, size * 1.2, 0, 0, layerSize);
-            hazeGrad.addColorStop(0, `rgba(255, 250, 235, ${layerOpacity * 1.5})`);
-            hazeGrad.addColorStop(0.3, `rgba(255, 245, 220, ${layerOpacity * 1.0})`);
-            hazeGrad.addColorStop(0.6, `rgba(255, 240, 205, ${layerOpacity * 0.6})`);
-            hazeGrad.addColorStop(1, 'rgba(255, 235, 190, 0)');
-            
-            this._ctx.fillStyle = hazeGrad;
-            this._ctx.beginPath();
-            this._ctx.arc(0, 0, layerSize, 0, Math.PI * 2);
-            this._ctx.fill();
-        }
-        
-        // Add very subtle directional haze (not distinct rays)
-        const numDirections = 12;
-        for (let i = 0; i < numDirections; i++) {
-            const angle = (i / numDirections) * Math.PI * 2;
-            const hazeLength = size * 3.5;
-            
-            this._ctx.save();
-            this._ctx.rotate(angle);
-            
-            // Very soft directional gradient - more haze than ray
-            const dirGrad = this._ctx.createLinearGradient(size * 1.1, 0, size * 1.1 + hazeLength, 0);
-            dirGrad.addColorStop(0, 'rgba(255, 248, 230, 0.012)');
-            dirGrad.addColorStop(0.5, 'rgba(255, 243, 215, 0.006)');
-            dirGrad.addColorStop(1, 'rgba(255, 238, 200, 0)');
-            
-            // Draw as very wide, soft gradient (haze, not beam)
-            const hazeSpread = size * 2;
-            this._ctx.beginPath();
-            this._ctx.moveTo(size * 1.1, -hazeSpread * 0.5);
-            this._ctx.lineTo(size * 1.1 + hazeLength, -hazeSpread);
-            this._ctx.lineTo(size * 1.1 + hazeLength, hazeSpread);
-            this._ctx.lineTo(size * 1.1, hazeSpread * 0.5);
-            this._ctx.closePath();
-            
-            this._ctx.fillStyle = dirGrad;
-            this._ctx.fill();
-            
-            this._ctx.restore();
-        }
-        
+        this._ctx.drawImage(sprite, -256 * scale, -256 * scale, 512 * scale, 512 * scale);
         this._ctx.restore();
     }
 
@@ -3804,10 +3968,20 @@ class HouseCard extends HTMLElement {
     _resizeCanvas() {
       if (!this._canvas) return;
       const card = this.shadowRoot.querySelector('.card');
-      if (card) {
-        this._canvas.width = card.clientWidth;
-        this._canvas.height = card.clientHeight;
-      }
+      if (!card) return;
+      const width = Math.max(1, card.clientWidth);
+      const height = Math.max(1, card.clientHeight);
+      const dpr = window.devicePixelRatio || 1;
+      const changed = width !== this._canvasWidth || height !== this._canvasHeight || dpr !== this._canvasDpr;
+      if (!changed) return;
+
+      this._canvasWidth = width;
+      this._canvasHeight = height;
+      this._canvasDpr = dpr;
+      this._canvas.width = Math.round(width * dpr);
+      this._canvas.height = Math.round(height * dpr);
+      this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (this._stars.length) this._initStars();
     }
 
     // ───────────────────────────────────────────────────────────────────────────
@@ -3819,81 +3993,163 @@ class HouseCard extends HTMLElement {
         this._stars = [];
         for (let i = 0; i < 60; i++) {
             this._stars.push({
-                x: Math.random() * (this._canvas ? this._canvas.width : 300),
-                y: Math.random() * (this._canvas ? this._canvas.height : 200),
+                x: Math.random() * (this._canvas ? this._canvasWidth : 300),
+                y: Math.random() * (this._canvas ? this._canvasHeight : 200),
                 size: Math.random() * 1.5, opacity: Math.random(), speed: 0.01 + Math.random() * 0.02
             });
         }
     }
 
-    _animate() {
-      if (!this._ctx || !this._hass || !this._canvas) {
-        // Missing required components - don't schedule next frame
-        this._animationFrame = null;
-        return;
-      }
-      
-      // Pause animation when tab is hidden
-      if (document.visibilityState === 'hidden') {
-        this._animationFrame = requestAnimationFrame(() => this._animate());
-        return;
-      }
-      
-      // Cache timestamp for performance
-      const now = Date.now();
-      
+    _prefersReducedMotion() {
+      return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    }
+
+    _updateEnvironment(now) {
+      if (this._env && now - this._envAt < 1000) return;
       const wEnt = this._config.weather_entity;
-      let wState = this._config.test_weather_state || (wEnt ? this._hass.states[wEnt]?.state : "");
+      const wState = String(this._config.test_weather_state || (wEnt ? this._hass.states[wEnt]?.state : '') || '').toLowerCase();
       const { speed, bearing } = this._getWindData();
-      const windDirX = (bearing > 180 || bearing < 0) ? 1 : -1;
-      let cloudSpeed = speed / 15; if (cloudSpeed < 0) cloudSpeed = 0; if (cloudSpeed > 6) cloudSpeed = 6;
-      let moveSpeed = cloudSpeed < 0.2 ? 0.2 : cloudSpeed;
-      
+      const cloudSpeed = Math.min(6, Math.max(0, speed / 15));
       const sunEnt = this._config.sun_entity || 'sun.sun';
-      const isNight = this._config.test_time_of_day 
+      const isNight = this._config.test_time_of_day
           ? this._config.test_time_of_day === 'night'
           : this._hass.states[sunEnt]?.state === 'below_horizon';
-      const coverage = this._getCloudCoverage();
+      const seasonEnt = this._config.season_entity;
+      const season = String(this._config.test_season_state || this._hass.states[seasonEnt]?.state || 'summer').toLowerCase();
+      this._env = {
+        wState,
+        windDirX: (bearing > 180 || bearing < 0) ? 1 : -1,
+        cloudSpeed,
+        moveSpeed: Math.max(0.2, cloudSpeed),
+        isNight,
+        coverage: this._getCloudCoverage(),
+        sunElevation: this._getSunElevation(),
+        season,
+        auroraActive: this._isAuroraActive()
+      };
+      this._envAt = now;
+    }
 
-      this._ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
+    _isSceneBusy(env) {
+      if (SNOW_STATES.has(env.wState) || LIGHTNING_STATES.has(env.wState)) return true;
+      if (RAIN_STATES.has(env.wState)) {
+        const stateFactor = (env.wState === 'pouring' || env.wState === 'hail') ? 2 : 1;
+        if (stateFactor * ((this._config.rain_intensity ?? 10) / 10) > 0) return true;
+      }
+      if (CLOUD_STATES.has(env.wState) || env.coverage > 20) return true;
+      if (FOG_STATES.has(env.wState) || (env.isNight && ['rainy', 'cloudy'].includes(env.wState))) return true;
+      if (env.isNight && this._config.shooting_stars !== false
+          && env.coverage <= 70 && (this._config.shooting_star_frequency ?? 1) > 0) return true;
+      const seasonalDensity = (this._config.seasonal_particle_density ?? 10) / 10;
+      if (this._config.seasonal_particles !== false && seasonalDensity > 0
+          && ['autumn', 'fall', 'spring'].includes(env.season)) return true;
+      if (env.isNight && env.auroraActive && (this._config.aurora_intensity ?? 1) > 0) return true;
+      return this._flashOpacity > 0 || Boolean(this._lightningBolt);
+    }
+
+    _scheduleNextFrame(idle) {
+      if (document.hidden || !this._isVisible) return;
+      if (idle) {
+        this._idleTimer = setTimeout(() => {
+          this._idleTimer = null;
+          this._animate();
+        }, 1000);
+      } else {
+        this._animationFrame = requestAnimationFrame(() => this._animate());
+      }
+    }
+
+    _ensureAnimation() {
+      if (this._idleTimer) {
+        clearTimeout(this._idleTimer);
+        this._idleTimer = null;
+        this._lastFrameAt = 0;
+      }
+      if (this._animationFrame) return;
+      if (this._canvas && this._ctx && this._hass && this._isVisible && !document.hidden) {
+        if (this._stars.length === 0) this._initStars();
+        this._animate();
+      }
+    }
+
+    _animate() {
+      this._animationFrame = null;
+      if (!this._ctx || !this._hass || !this._canvas) return;
+      if (document.visibilityState === 'hidden') return;
+
+      const now = Date.now();
+      const dtMs = this._lastFrameAt ? Math.min(100, Math.max(0, now - this._lastFrameAt)) : 1000 / 60;
+      this._lastFrameAt = now;
+      const dt = dtMs / (1000 / 60);
+
+      if (this._canvasDpr !== (window.devicePixelRatio || 1)) this._resizeCanvas();
+      if (this._canvasWidth <= 0 || this._canvasHeight <= 0) {
+        this._resizeCanvas();
+        if (this._canvasWidth <= 0 || this._canvasHeight <= 0) {
+          this._scheduleNextFrame(false);
+          return;
+        }
+      }
+
+      this._updateEnvironment(now);
+      const env = this._env;
+      const reduced = this._reduceMotion;
+
+      this._ctx.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
 
       // Update sky gradient layer (CSS-based, behind bg-image)
-      this._updateSkyGradient();
+      this._updateSkyGradient(env.sunElevation);
 
-      if (isNight) this._drawStars(coverage, now);
-      if (isNight) this._drawAurora(now);
-      if (isNight) this._drawMoon(coverage);
-      if (!isNight) this._drawSun(coverage);
-      if (isNight && this._config.shooting_stars !== false) this._handleShootingStars(coverage);
-      if (this._config.seasonal_particles !== false) this._drawSeasonalParticles(windDirX, moveSpeed);
-      const clampedCoverage = Math.min(100, Math.max(0, coverage));
-      const cloudsEnabled = (wState && !['clear-night','sunny'].includes(wState)) || clampedCoverage > 20;
-      const cloudDensityTarget = cloudsEnabled ? 1 + clampedCoverage / 100 : 0;
-      const cloudyState = ['rainy','pouring','lightning','lightning-rainy','snowy','snowy-rainy','fog'].includes(wState);
-      const cloudTint = (isNight ? 0.72 : 1) * (cloudyState ? 0.85 : 1);
-      const fogIntensity = wState === 'fog'
-          ? Math.max(0.5, clampedCoverage / 100)
-          : (isNight && ['rainy','cloudy'].includes(wState))
-            ? Math.max(0.3, clampedCoverage / 100)
+      if (env.isNight) this._drawStars(env.coverage, now);
+      if (env.isNight) this._drawMoon(env.coverage, dt, true);
+      else this._drawSun(env.coverage, dt, true);
+
+      if (!RAIN_STATES.has(env.wState) && this._rainParticles.length) {
+        this._rainParticles.length = 0;
+        this._rainAccumulator = 0;
+      }
+      if (!SNOW_STATES.has(env.wState) && this._snowParticles.length) {
+        this._snowParticles.length = 0;
+        this._snowAccumulator = 0;
+      }
+
+      if (!reduced) {
+        if (env.isNight) this._drawAurora(now);
+        if (env.isNight && this._config.shooting_stars !== false) this._handleShootingStars(env.coverage, dt);
+        if (this._config.seasonal_particles !== false) this._drawSeasonalParticles(env.windDirX, env.moveSpeed, dt);
+
+        const cloudsEnabled = CLOUD_STATES.has(env.wState) || env.coverage > 20;
+        const cloudDensityTarget = cloudsEnabled ? 1 + env.coverage / 100 : 0;
+        const cloudyState = RAIN_STATES.has(env.wState) || SNOW_STATES.has(env.wState)
+          || FOG_STATES.has(env.wState) || env.wState === 'exceptional';
+        const cloudTint = (env.isNight ? 0.72 : 1) * (cloudyState ? 0.85 : 1);
+        const fogIntensity = FOG_STATES.has(env.wState)
+          ? Math.max(0.5, env.coverage / 100)
+          : (env.isNight && ['rainy', 'cloudy'].includes(env.wState))
+            ? Math.max(0.3, env.coverage / 100)
             : 0;
-      this._drawFog(moveSpeed, windDirX, fogIntensity);
-      this._drawClouds(windDirX, cloudSpeed, cloudDensityTarget, cloudTint);
-      if (['rainy','pouring','lightning','lightning-rainy'].includes(wState)) {
-          const rainIntensity = (wState === 'pouring' ? 2 : 1) * ((this._config.rain_intensity ?? 10) / 10);
-          this._drawRain(rainIntensity, windDirX, moveSpeed);
-      } else if (['snowy','snowy-rainy'].includes(wState)) {
-          this._drawSnow(windDirX, moveSpeed);
-      } 
-      if (['lightning','lightning-rainy'].includes(wState) || wState === 'lightning') this._handleLightning();
-      
+
+        this._drawFog(env.moveSpeed, env.windDirX, fogIntensity, dt);
+        this._drawClouds(env.windDirX, env.cloudSpeed, cloudDensityTarget, cloudTint, dt);
+
+        if (RAIN_STATES.has(env.wState)) {
+          const stateFactor = (env.wState === 'pouring' || env.wState === 'hail') ? 2 : 1;
+          const rainIntensity = stateFactor * ((this._config.rain_intensity ?? 10) / 10);
+          this._drawRain(rainIntensity, env.windDirX, env.moveSpeed, dt);
+        } else if (SNOW_STATES.has(env.wState)) {
+          this._drawSnow(env.windDirX, env.moveSpeed, dt);
+        }
+        if (LIGHTNING_STATES.has(env.wState)) this._handleLightning(dt);
+      }
+
       if (this._flashOpacity > 0) {
           this._ctx.fillStyle = `rgba(255, 255, 255, ${this._flashOpacity})`;
-          this._ctx.fillRect(0,0, this._canvas.width, this._canvas.height);
-          this._flashOpacity -= 0.05;
+          this._ctx.fillRect(0, 0, this._canvasWidth, this._canvasHeight);
+          this._flashOpacity = Math.max(0, this._flashOpacity - 0.05 * dt);
       }
 
       this._drawAircraft(now);
-      this._animationFrame = requestAnimationFrame(() => this._animate());
+      this._scheduleNextFrame(reduced || !this._isSceneBusy(env));
     }
 
     _drawStars(coverage, timestamp) {
@@ -3910,89 +4166,135 @@ class HouseCard extends HTMLElement {
     }
 
     // --- WEATHER EFFECTS ---
-    _drawFog(speed, dirX, intensity) {
-        this._fogLevel += (intensity - this._fogLevel) * 0.04;
+    _getSprite(key, size, drawFn) {
+        let sprite = this._spriteCache.get(key);
+        if (sprite) return sprite;
+        sprite = document.createElement('canvas');
+        sprite.width = size;
+        sprite.height = size;
+        drawFn(sprite.getContext('2d'), size);
+        this._spriteCache.set(key, sprite);
+        return sprite;
+    }
+
+    _getRadialSprite(key, stops, innerRatio = 0) {
+        const size = 256;
+        return this._getSprite(key, size, (ctx, s) => {
+            const center = s / 2;
+            const gradient = ctx.createRadialGradient(center, center, (s / 2) * innerRatio, center, center, s / 2);
+            stops.forEach(([offset, color]) => gradient.addColorStop(offset, color));
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(center, center, s / 2, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+    _drawSprite(sprite, x, y, radius, alpha) {
+        const previousAlpha = this._ctx.globalAlpha;
+        this._ctx.globalAlpha = previousAlpha * alpha;
+        this._ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
+        this._ctx.globalAlpha = previousAlpha;
+    }
+
+    _drawFog(speed, dirX, intensity, dt) {
+        this._fogLevel += (intensity - this._fogLevel) * (1 - Math.pow(0.96, dt));
         if (Math.abs(intensity - this._fogLevel) < 0.005) this._fogLevel = intensity;
         const level = this._fogLevel;
 
         if (level < 0.01) {
             if (this._fogParticles.length) this._fogParticles.length = 0;
+            this._fogAccumulator = 0;
             return;
         }
 
         const targetCount = Math.round(4 + 16 * level);
-        if (this._fogParticles.length < targetCount) {
+        this._fogAccumulator += dt;
+        while (this._fogAccumulator >= 1 && this._fogParticles.length < targetCount) {
             this._fogParticles.push({
-                x: Math.random() * this._canvas.width,
-                y: this._canvas.height - (Math.random() * 50),
+                x: Math.random() * this._canvasWidth,
+                y: this._canvasHeight - (Math.random() * 50),
                 radius: 50 + Math.random() * 50,
                 speed: (Math.random() * 0.2) + 0.05
             });
-        } else if (this._fogParticles.length > targetCount) {
-            this._fogParticles.pop();
+            this._fogAccumulator -= 1;
         }
+        if (this._fogParticles.length >= targetCount) this._fogAccumulator = 0;
+        while (this._fogParticles.length > targetCount) this._fogParticles.pop();
 
-        this._ctx.globalAlpha = level;
+        const sprite = this._getRadialSprite('fog', [
+            [0, 'rgba(200, 200, 210, 1)'],
+            [1, 'rgba(200, 200, 210, 0)']
+        ]);
+        this._ctx.globalAlpha = level * 0.15;
         this._fogParticles.forEach(f => {
-            f.x += f.speed * (speed * 0.5) * dirX;
-            if (f.x > this._canvas.width + 100) f.x = -100;
-            else if (f.x < -100) f.x = this._canvas.width + 100;
-
-            const g = this._ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.radius);
-            g.addColorStop(0, 'rgba(200, 200, 210, 0.15)');
-            g.addColorStop(1, 'rgba(200, 200, 210, 0)');
-
-            this._ctx.fillStyle = g;
-            this._ctx.beginPath();
-            this._ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
-            this._ctx.fill();
+            f.x += f.speed * (speed * 0.5) * dirX * dt;
+            if (f.x > this._canvasWidth + 100) f.x = -100;
+            else if (f.x < -100) f.x = this._canvasWidth + 100;
+            this._ctx.drawImage(sprite, f.x - f.radius, f.y - f.radius, f.radius * 2, f.radius * 2);
         });
         this._ctx.globalAlpha = 1;
     }
 
-    _drawClouds(dirX, baseSpeed, densityTarget, tint = 1) {
-        this._cloudDensity += (densityTarget - this._cloudDensity) * 0.04;
+    _drawClouds(dirX, baseSpeed, densityTarget, tint = 1, dt = 1) {
+        this._cloudDensity += (densityTarget - this._cloudDensity) * (1 - Math.pow(0.96, dt));
         if (Math.abs(densityTarget - this._cloudDensity) < 0.005) this._cloudDensity = densityTarget;
         const target = Math.round(5 * this._cloudDensity);
         const desired = Math.round(5 * densityTarget);
 
-        const active = this._clouds.reduce((count, cloud) => count + (cloud.alphaTarget === 1 ? 1 : 0), 0);
-        if (active < target) {
-            const cloud = this._createCloud(false);
-            cloud.x = this._cloudsPrimed
-                ? (dirX > 0 ? -200 : this._canvas.width + 200)
-                : Math.random() * this._canvas.width;
-            cloud.dirX = dirX;
-            cloud.speedScale = 0.8 + Math.random() * 0.4;
-            cloud.alpha = 0;
-            cloud.alphaTarget = 1;
-            this._clouds.push(cloud);
-            if (active + 1 >= desired) this._cloudsPrimed = true;
-        } else if (active > target) {
-            let retire = null;
-            this._clouds.forEach(cloud => {
-                if (cloud.alphaTarget !== 1) return;
-                const progress = dirX > 0 ? cloud.x : -cloud.x;
-                if (!retire || progress > retire.progress) retire = { cloud, progress };
-            });
-            if (retire) retire.cloud.alphaTarget = 0;
+        let active = this._clouds.reduce((count, cloud) => count + (cloud.alphaTarget === 1 ? 1 : 0), 0);
+        this._cloudAccumulator += dt;
+        while (this._cloudAccumulator >= 1) {
+            if (active < target) {
+                const cloud = this._createCloud(false);
+                cloud.x = this._cloudsPrimed
+                    ? (dirX > 0 ? -200 : this._canvasWidth + 200)
+                    : Math.random() * this._canvasWidth;
+                cloud.dirX = dirX;
+                cloud.speedScale = 0.8 + Math.random() * 0.4;
+                cloud.alpha = 0;
+                cloud.alphaTarget = 1;
+                this._clouds.push(cloud);
+                active++;
+                if (active >= desired) this._cloudsPrimed = true;
+            } else if (active > target) {
+                let retire = null;
+                this._clouds.forEach(cloud => {
+                    if (cloud.alphaTarget !== 1) return;
+                    const progress = dirX > 0 ? cloud.x : -cloud.x;
+                    if (!retire || progress > retire.progress) retire = { cloud, progress };
+                });
+                if (!retire) break;
+                retire.cloud.alphaTarget = 0;
+                active--;
+            } else {
+                this._cloudAccumulator = 0;
+                break;
+            }
+            this._cloudAccumulator -= 1;
         }
+        if (active === target) this._cloudAccumulator = 0;
         if (!this._clouds.length && desired === 0) this._cloudsPrimed = false;
 
         const red = Math.round(255 * tint);
         const green = Math.round(255 * tint);
         const blue = Math.round(255 * Math.min(1, tint + 0.05));
+        const sprite = this._getRadialSprite(`cloud:${tint.toFixed(3)}`, [
+            [0, `rgba(${red}, ${green}, ${blue}, 1)`],
+            [1, `rgba(${red}, ${green}, ${blue}, 0)`]
+        ]);
+        const alphaFactor = 1 - Math.pow(0.94, dt);
 
         // Update and draw clouds
         for (let i = this._clouds.length - 1; i >= 0; i--) {
             const cloud = this._clouds[i];
             const goal = cloud.alphaTarget === 1 ? 1 : 0;
-            cloud.alpha += (goal - cloud.alpha) * 0.06;
-            cloud.x += baseSpeed * 0.3 * dirX * (cloud.speedScale || 1);
+            cloud.alpha += (goal - cloud.alpha) * alphaFactor;
+            cloud.x += baseSpeed * 0.3 * dirX * (cloud.speedScale || 1) * dt;
 
             // Remove clouds that have exited the screen or fully faded out
             if (
-                cloud.x > this._canvas.width + 200 ||
+                cloud.x > this._canvasWidth + 200 ||
                 cloud.x < -200 ||
                 (cloud.alphaTarget === 0 && cloud.alpha < 0.01)
             ) {
@@ -4001,17 +4303,10 @@ class HouseCard extends HTMLElement {
             }
 
             this._ctx.save();
-            this._ctx.globalAlpha = cloud.alpha;
             this._ctx.translate(cloud.x, cloud.y);
             this._ctx.scale(cloud.scale, cloud.scale);
             cloud.puffs.forEach(puff => {
-                const gradient = this._ctx.createRadialGradient(puff.xOffset, puff.yOffset, 0, puff.xOffset, puff.yOffset, puff.radius);
-                gradient.addColorStop(0, `rgba(${red}, ${green}, ${blue}, ${puff.opacity * 0.8})`);
-                gradient.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
-                this._ctx.fillStyle = gradient;
-                this._ctx.beginPath();
-                this._ctx.arc(puff.xOffset, puff.yOffset, puff.radius, 0, Math.PI * 2);
-                this._ctx.fill();
+                this._drawSprite(sprite, puff.xOffset, puff.yOffset, puff.radius, cloud.alpha * puff.opacity * 0.8);
             });
             this._ctx.restore();
         }
@@ -4019,76 +4314,94 @@ class HouseCard extends HTMLElement {
     _createCloud(randomX) {
         const puffs = []; const numPuffs = 4 + Math.floor(Math.random() * 4); const cloudWidth = 100 + Math.random() * 80;
         for (let j = 0; j < numPuffs; j++) puffs.push({ xOffset: (Math.random() * cloudWidth) - (cloudWidth/2), yOffset: (Math.random() * 30) - 15, radius: 25 + Math.random() * 20, opacity: 0.1 + Math.random() * 0.2 });
-        return { x: randomX ? Math.random() * (this._canvas ? this._canvas.width : 300) : -150, y: (0.02 + Math.random() * 0.2) * (this._canvas ? this._canvas.height : 200), scale: 0.8 + Math.random() * 0.4, puffs: puffs };
+        return { x: randomX ? Math.random() * (this._canvas ? this._canvasWidth : 300) : -150, y: (0.02 + Math.random() * 0.2) * (this._canvas ? this._canvasHeight : 200), scale: 0.8 + Math.random() * 0.4, puffs: puffs };
     }
 
-    _drawRain(intensity, windDirX, windSpeed) {
-      if (this._particles.length < 150 * intensity) this._particles.push({ x: Math.random() * this._canvas.width, y: -20, speed: 15 + windSpeed, length: 15 + Math.random() * 10 });
+    _drawRain(intensity, windDirX, windSpeed, dt) {
+      const cap = Math.floor(150 * intensity);
+      this._rainAccumulator += dt;
+      while (this._rainAccumulator >= 1 && this._rainParticles.length < cap) {
+          this._rainParticles.push({ x: Math.random() * this._canvasWidth, y: -20, speed: 15 + windSpeed, length: 15 + Math.random() * 10 });
+          this._rainAccumulator -= 1;
+      }
+      if (this._rainParticles.length >= cap) this._rainAccumulator = 0;
+
       this._ctx.strokeStyle = 'rgba(174, 194, 224, 0.6)'; this._ctx.lineWidth = 1; this._ctx.beginPath();
       const angleX = windDirX * (windSpeed * 1.5);
-      const canvasHeight = this._canvas.height;
-      const canvasWidth = this._canvas.width;
-      
-      for (let i = 0; i < this._particles.length; i++) {
-          const p = this._particles[i];
-          this._ctx.moveTo(p.x, p.y); this._ctx.lineTo(p.x + angleX, p.y + p.length);
-          p.y += p.speed; p.x += angleX;
+      const canvasHeight = this._canvasHeight;
+      const canvasWidth = this._canvasWidth;
+
+      for (let i = 0; i < this._rainParticles.length; i++) {
+          const p = this._rainParticles[i];
+          this._ctx.moveTo(p.x, p.y); this._ctx.lineTo(p.x + angleX * dt, p.y + p.length);
+          p.y += p.speed * dt; p.x += angleX * dt;
       }
       this._ctx.stroke();
-      
+
       // Filter out off-screen particles
-      this._particles = this._particles.filter(p => 
+      this._rainParticles = this._rainParticles.filter(p =>
           p.y <= canvasHeight && p.x <= canvasWidth + 50 && p.x >= -50
       );
     }
 
-    _drawSnow(windDirX, windSpeed) {
-      if (this._particles.length < 100) this._particles.push({ x: Math.random() * this._canvas.width, y: -10, speed: 1 + Math.random(), radius: 1.5 + Math.random() });
+    _drawSnow(windDirX, windSpeed, dt) {
+      const cap = 100;
+      this._snowAccumulator += dt;
+      while (this._snowAccumulator >= 1 && this._snowParticles.length < cap) {
+          this._snowParticles.push({ x: Math.random() * this._canvasWidth, y: -10, speed: 1 + Math.random(), radius: 1.5 + Math.random() });
+          this._snowAccumulator -= 1;
+      }
+      if (this._snowParticles.length >= cap) this._snowAccumulator = 0;
+
       this._ctx.fillStyle = 'rgba(255, 255, 255, 0.8)'; this._ctx.beginPath();
-      const canvasHeight = this._canvas.height;
-      const canvasWidth = this._canvas.width;
-      
-      for (let i = 0; i < this._particles.length; i++) {
-          const p = this._particles[i];
+      const canvasHeight = this._canvasHeight;
+      const canvasWidth = this._canvasWidth;
+
+      for (let i = 0; i < this._snowParticles.length; i++) {
+          const p = this._snowParticles[i];
           this._ctx.moveTo(p.x, p.y); this._ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-          p.y += p.speed; p.x += (Math.sin(p.y * 0.03) * 0.5) + (windDirX * windSpeed * 0.5);
+          p.y += p.speed * dt; p.x += ((Math.sin(p.y * 0.03) * 0.5) + (windDirX * windSpeed * 0.5)) * dt;
       }
       this._ctx.fill();
-      
+
       // Filter out off-screen particles
-      this._particles = this._particles.filter(p => 
+      this._snowParticles = this._snowParticles.filter(p =>
           p.y <= canvasHeight && p.x <= canvasWidth + 50 && p.x >= -50
       );
     }
 
     // --- SHOOTING STARS ---
-    _handleShootingStars(cloudCoverage) {
+    _handleShootingStars(cloudCoverage, dt = 1) {
         // Don't show shooting stars when too cloudy
         if (cloudCoverage > 70) return;
-        
+
         const frequency = (this._config.shooting_star_frequency ?? 1) * 0.002;
-        
-        // Randomly spawn shooting stars
-        this._shootingStarTimer++;
-        if (this._shootingStarTimer > 60 && Math.random() < frequency) {
+
+        // Randomly spawn shooting stars (probability per 60 fps frame, scaled by dt)
+        this._shootingStarCooldown = Math.max(0, this._shootingStarCooldown - dt);
+        if (this._shootingStarCooldown <= 0 && Math.random() < frequency * dt) {
             this._spawnShootingStar();
-            this._shootingStarTimer = 0;
+            this._shootingStarCooldown = 60;
         }
-        
+
         // Draw and update shooting stars
         for (let i = this._shootingStars.length - 1; i >= 0; i--) {
             const star = this._shootingStars[i];
             this._drawShootingStar(star);
-            
+
             // Update position
-            star.x += star.speedX;
-            star.y += star.speedY;
-            star.life--;
-            star.trail.unshift({ x: star.x, y: star.y });
-            if (star.trail.length > star.trailLength) star.trail.pop();
-            
+            star.x += star.speedX * dt;
+            star.y += star.speedY * dt;
+            star.life -= dt;
+            star.trailAccumulator = (star.trailAccumulator || 0) + dt;
+            if (star.trailAccumulator >= 1) {
+                star.trail.unshift({ x: star.x, y: star.y });
+                if (star.trail.length > star.trailLength) star.trail.pop();
+                star.trailAccumulator -= 1;
+            }
+
             // Remove dead stars
-            if (star.life <= 0 || star.x > this._canvas.width + 50 || star.y > this._canvas.height + 50) {
+            if (star.life <= 0 || star.x > this._canvasWidth + 50 || star.y > this._canvasHeight + 50) {
                 this._shootingStars.splice(i, 1);
             }
         }
@@ -4096,8 +4409,8 @@ class HouseCard extends HTMLElement {
     
     _spawnShootingStar() {
         // Start from random position in upper portion of sky
-        const startX = Math.random() * this._canvas.width * 0.8;
-        const startY = Math.random() * this._canvas.height * 0.3;
+        const startX = Math.random() * this._canvasWidth * 0.8;
+        const startY = Math.random() * this._canvasHeight * 0.3;
         
         // Random angle (generally downward diagonal)
         const angle = (Math.PI / 6) + Math.random() * (Math.PI / 4); // 30-75 degrees
@@ -4112,6 +4425,7 @@ class HouseCard extends HTMLElement {
             life: 40 + Math.random() * 30,
             trail: [],
             trailLength: 12 + Math.floor(Math.random() * 8),
+            trailAccumulator: 0,
             brightness: 0.8 + Math.random() * 0.2
         });
     }
@@ -4162,37 +4476,42 @@ class HouseCard extends HTMLElement {
     }
 
     // --- SEASONAL PARTICLES ---
-    _drawSeasonalParticles(windDirX, windSpeed) {
+    _drawSeasonalParticles(windDirX, windSpeed, dt = 1) {
         const seasonEnt = this._config.season_entity;
-        const season = this._config.test_season_state || this._hass.states[seasonEnt]?.state?.toLowerCase() || 'summer';
-        
+        const season = String(this._config.test_season_state || this._hass.states[seasonEnt]?.state || 'summer').toLowerCase();
+
         // Only show particles in autumn and spring
         if (season !== 'autumn' && season !== 'fall' && season !== 'spring') {
             this._seasonalParticles = [];
+            this._seasonalAccumulator = 0;
             return;
         }
-        
+
         const density = (this._config.seasonal_particle_density ?? 10) / 10;
         const maxParticles = Math.floor(25 * density);
-        
-        // Spawn new particles
-        if (this._seasonalParticles.length < maxParticles && Math.random() < 0.1) {
-            this._spawnSeasonalParticle(season, windDirX);
+
+        // Spawn new particles (10% chance per 60 fps frame, scaled by dt)
+        this._seasonalAccumulator += dt;
+        while (this._seasonalAccumulator >= 1) {
+            if (this._seasonalParticles.length < maxParticles && Math.random() < 0.1) {
+                this._spawnSeasonalParticle(season, windDirX);
+            }
+            this._seasonalAccumulator -= 1;
         }
-        
+
         // Draw and update particles
         for (let i = this._seasonalParticles.length - 1; i >= 0; i--) {
             const p = this._seasonalParticles[i];
             this._drawSeasonalParticle(p, season);
-            
+
             // Update position with swaying motion
-            p.x += (windDirX * windSpeed * 0.8) + Math.sin(p.swayOffset + Date.now() * 0.002) * p.swayAmount;
-            p.y += p.fallSpeed;
-            p.rotation += p.rotationSpeed;
-            p.swayOffset += 0.02;
-            
+            p.x += ((windDirX * windSpeed * 0.8) + Math.sin(p.swayOffset + Date.now() * 0.002) * p.swayAmount) * dt;
+            p.y += p.fallSpeed * dt;
+            p.rotation += p.rotationSpeed * dt;
+            p.swayOffset += 0.02 * dt;
+
             // Remove particles that are off screen
-            if (p.y > this._canvas.height + 20 || p.x < -50 || p.x > this._canvas.width + 50) {
+            if (p.y > this._canvasHeight + 20 || p.x < -50 || p.x > this._canvasWidth + 50) {
                 this._seasonalParticles.splice(i, 1);
             }
         }
@@ -4204,10 +4523,10 @@ class HouseCard extends HTMLElement {
         // Spawn from top or side depending on wind
         const fromSide = Math.random() < 0.3;
         const startX = fromSide 
-            ? (windDirX > 0 ? -20 : this._canvas.width + 20)
-            : Math.random() * this._canvas.width;
+            ? (windDirX > 0 ? -20 : this._canvasWidth + 20)
+            : Math.random() * this._canvasWidth;
         const startY = fromSide 
-            ? Math.random() * this._canvas.height * 0.5
+            ? Math.random() * this._canvasHeight * 0.5
             : -20;
         
         if (isAutumn) {
@@ -4377,8 +4696,8 @@ class HouseCard extends HTMLElement {
             this._initAuroraWaves();
         }
 
-        const W = this._canvas.width;
-        const H = this._canvas.height;
+        const W = this._canvasWidth;
+        const H = this._canvasHeight;
         const intensity = this._config.aurora_intensity ?? 1.0;
         this._auroraTime = timestamp * 0.001; // Convert to seconds
 
@@ -4454,14 +4773,14 @@ class HouseCard extends HTMLElement {
     }
 
     // --- LIGHTNING ---
-    _handleLightning() {
-        this._lightningTimer++;
-        if (this._lightningTimer > 200 && Math.random() > 0.98) { this._triggerLightning(); this._lightningTimer = 0; }
-        if (this._lightningBolt && this._lightningBolt.life > 0) { this._drawBolt(this._lightningBolt); this._lightningBolt.life--; }
+    _handleLightning(dt = 1) {
+        this._lightningTimer += dt;
+        if (this._lightningTimer > 200 && Math.random() < 0.02 * dt) { this._triggerLightning(); this._lightningTimer = 0; }
+        if (this._lightningBolt && this._lightningBolt.life > 0) { this._drawBolt(this._lightningBolt); this._lightningBolt.life -= dt; }
     }
     _triggerLightning() {
-        const startX = Math.random() * this._canvas.width; const path = [{x: startX, y: 0}]; let currX = startX, currY = 0;
-        while(currY < this._canvas.height * 0.8) { currY += Math.random() * 40 + 20; currX += (Math.random() * 60) - 30; path.push({x: currX, y: currY}); }
+        const startX = Math.random() * this._canvasWidth; const path = [{x: startX, y: 0}]; let currX = startX, currY = 0;
+        while(currY < this._canvasHeight * 0.8) { currY += Math.random() * 40 + 20; currX += (Math.random() * 60) - 30; path.push({x: currX, y: currY}); }
         this._lightningBolt = { path, life: 10 }; this._flashOpacity = 0.5;
     }
     _drawBolt(bolt) {
@@ -4555,6 +4874,11 @@ const EDITOR_SCHEMA = [
     { name: "sun_entity", selector: { entity: { domain: "sun" } } },
     { name: "aurora_entity", selector: { entity: { domain: "binary_sensor" } } },
     { name: "aircraft_entity", default: "sensor.flightradar24_current_in_area", selector: { entity: { domain: "sensor" } } },
+    { name: "cloud_coverage_entity", selector: { entity: { domain: "sensor" } } },
+    { name: "wind_speed_entity", selector: { entity: { domain: "sensor" } } },
+    { name: "wind_direction_entity", selector: { entity: { domain: "sensor" } } },
+    { name: "sun_elevation_entity", selector: { entity: { domain: "sensor" } } },
+    { name: "moon_entity", selector: { entity: { domain: "sensor" } } },
     { name: "thermostat_entity", selector: { entity: { domain: "climate" } } },
     { name: "thermostat_title", selector: { text: {} } },
     {
@@ -4610,6 +4934,11 @@ const EDITOR_LABELS = {
     sun_entity: "Sun Entity",
     aurora_entity: "Aurora Binary Sensor",
     aircraft_entity: "FlightRadar24 Aircraft Sensor",
+    cloud_coverage_entity: "Cloud Coverage Sensor (0-100%)",
+    wind_speed_entity: "Wind Speed Sensor",
+    wind_direction_entity: "Wind Direction Sensor",
+    sun_elevation_entity: "Sun Elevation Sensor",
+    moon_entity: "Moon Phase Sensor",
     thermostat_entity: "Thermostat Climate Entity",
     thermostat_title: "Thermostat Badge Title",
     thermostat_x: "Thermostat Position X (%)",
@@ -4644,7 +4973,7 @@ const EDITOR_GROUPS = [
     {
         title: "Weather & Integrations",
         description: "Connect the entities and devices that power the card.",
-        fields: ["weather_entity", "season_entity", "sun_entity", "aurora_entity", "aircraft_entity", "power_station_device_id", "oukitel_integration_id"]
+        fields: ["weather_entity", "season_entity", "sun_entity", "aurora_entity", "aircraft_entity", "cloud_coverage_entity", "wind_speed_entity", "wind_direction_entity", "sun_elevation_entity", "moon_entity", "power_station_device_id", "oukitel_integration_id"]
     },
     {
         title: "Thermostat Badge",

@@ -92,7 +92,9 @@ If you enjoy this card and want to support its development, you can buy me a cof
 
 ## Configuration
 
-The visual editor groups settings into collapsible sections for appearance, weather and integrations, thermostat badge, visual effects, room and interactive-element mappings, power-station positioning, and debugging. Select a climate entity and position its thermostat badge with the X/Y sliders. Common settings use Home Assistant controls; complex mappings such as `rooms`, `window_lights`, `nav_links`, and `decorations` remain available in individual YAML editors.
+The visual editor groups settings into collapsible sections for appearance, weather and integrations, thermostat badge, visual effects, room and interactive-element mappings, power-station positioning, and debugging. Select a climate entity and position its thermostat badge with the X/Y sliders. Common settings use Home Assistant controls; complex mappings such as `rooms`, `window_lights`, `nav_links`, and `decorations` remain available in individual YAML editors. The Weather & Integrations section also exposes the optional cloud coverage, wind speed/direction, sun elevation, and moon phase sensors.
+
+The card reports its layout size to Sections and Masonry views and renders the canvas at the device pixel ratio. Animations are time-based, so they run at the same speed on 60 Hz and 120 Hz displays. When nothing is animating, the card renders at 1 fps instead of every frame. With `prefers-reduced-motion: reduce`, animated weather effects are skipped and only the static sky, sun, moon, and stars are drawn.
 
 ```yaml
 type: custom:house-card
@@ -137,6 +139,7 @@ sun_entity: sun.sun
 sun_elevation_entity: sensor.sun_solar_elevation  # Optional: Use if you have a separate elevation sensor
 # Some users may need to enable the elevation attribute in the Sun integration settings
 cloud_coverage_entity: sensor.openweathermap_cloud_coverage  # Optional (0-100%)
+# When unset or unavailable, cloud coverage is read from the weather entity's cloud_coverage attribute.
 party_mode_entity: input_boolean.gaming_mode  # Optional: Toggles "Gaming Ambient" light effects
 aircraft_entity: sensor.flightradar24_current_in_area  # FlightRadar24 live aircraft (set to null to disable)
 
@@ -200,7 +203,7 @@ aurora_entity: binary_sensor.aurora_visibility_visibility_alert  # NOAA aurora b
 aurora_intensity: 1.0            # Aurora brightness (0.5 = subtle, 2.0 = vivid)
 
 # --- Wind Entities (For Animation Speed/Direction) ---
-wind_speed_entity: sensor.wind_speed      # Wind Speed (km/h)
+wind_speed_entity: sensor.wind_speed      # Wind Speed (unit_of_measurement is converted to km/h)
 wind_direction_entity: sensor.wind_bearing  # Wind Bearing (degrees)
 
 # --- Rooms / Badges Configuration ---
@@ -337,6 +340,18 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.0.0
+- Render weather effects at the device pixel ratio, so rain, clouds, stars, and glows stay sharp on HiDPI displays
+- Make every animation time-based so speed, spawning, fading, and lightning are identical at 60 Hz and 120 Hz
+- Pre-render clouds, fog, sun/moon glows, and sun rays as cached sprites instead of creating radial gradients every frame
+- Cache wind, cloud coverage, sun elevation, and image-selection inputs; stop recomputing image candidates on every state change
+- Report card size and grid options to Home Assistant; expose cloud coverage, wind, sun elevation, and moon sensors in the visual editor
+- Add configuration validation with warnings and fall back to defaults for invalid values
+- Fall back to the weather entity's cloud_coverage attribute; convert wind speed units to km/h automatically
+- Handle hail, dry lightning, windy, and exceptional weather states; keep rain and snow particles in separate pools
+- Resolve background-image load races; guard against out-of-order loads
+- Render idle scenes at 1 fps and honor prefers-reduced-motion by skipping animated weather effects
 
 ### v1.43.19
 - Stop cloud drift when the wind speed is zero; other weather effects keep their minimum animation speed
