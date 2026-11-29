@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.13
+ * @version 1.43.14
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -153,10 +153,10 @@ class HouseCard extends HTMLElement {
         sky_gradient: true,
         sky_gradient_intensity: 0.8,
         shooting_stars: true,
-        shooting_star_frequency: 0.002,
+        shooting_star_frequency: 1,
         seasonal_particles: true,
-        seasonal_particle_density: 1.0,
-        rain_intensity: 1.0,
+        seasonal_particle_density: 10,
+        rain_intensity: 10,
         aurora_entity: null,  // Optional: binary_sensor for NOAA aurora visibility
         aurora_intensity: 0.75,
         aircraft_entity: "sensor.flightradar24_current_in_area",
@@ -3870,7 +3870,7 @@ class HouseCard extends HTMLElement {
          this._drawClouds(windDirX, moveSpeed, density);
       }
       if (['rainy','pouring','lightning','lightning-rainy'].includes(wState)) {
-          const rainIntensity = (wState === 'pouring' ? 2 : 1) * (this._config.rain_intensity ?? 1);
+          const rainIntensity = (wState === 'pouring' ? 2 : 1) * ((this._config.rain_intensity ?? 10) / 10);
           this._drawRain(rainIntensity, windDirX, moveSpeed);
       } else if (['snowy','snowy-rainy'].includes(wState)) {
           this._drawSnow(windDirX, moveSpeed);
@@ -4012,7 +4012,7 @@ class HouseCard extends HTMLElement {
         // Don't show shooting stars when too cloudy
         if (cloudCoverage > 70) return;
         
-        const frequency = this._config.shooting_star_frequency ?? 0.002;
+        const frequency = (this._config.shooting_star_frequency ?? 1) * 0.002;
         
         // Randomly spawn shooting stars
         this._shootingStarTimer++;
@@ -4118,7 +4118,7 @@ class HouseCard extends HTMLElement {
             return;
         }
         
-        const density = this._config.seasonal_particle_density ?? 1.0;
+        const density = (this._config.seasonal_particle_density ?? 10) / 10;
         const maxParticles = Math.floor(25 * density);
         
         // Spawn new particles
@@ -4522,10 +4522,10 @@ const EDITOR_SCHEMA = [
             { name: "sun_rays", default: true, selector: { boolean: {} } },
             { name: "sky_gradient", default: true, selector: { boolean: {} } },
             { name: "shooting_stars", default: true, selector: { boolean: {} } },
-            { name: "shooting_star_frequency", default: 0.002, selector: { number: { min: 0, max: 0.02, step: 0.001, mode: "slider" } } },
+            { name: "shooting_star_frequency", default: 1, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
             { name: "seasonal_particles", default: true, selector: { boolean: {} } },
-            { name: "seasonal_particle_density", default: 1.0, selector: { number: { min: 0, max: 3, step: 0.1, mode: "slider" } } },
-            { name: "rain_intensity", default: 1.0, selector: { number: { min: 0, max: 3, step: 0.1, mode: "slider" } } }
+            { name: "seasonal_particle_density", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
+            { name: "rain_intensity", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } }
         ]
     },
     {

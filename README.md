@@ -182,15 +182,15 @@ test_elevation: 0                # Override sun elevation for testing (-90 to 90
 
 # --- Shooting Stars ---
 shooting_stars: true             # Enable shooting stars at night (default: true)
-shooting_star_frequency: 0.002   # Spawn frequency (0.001 = rare, 0.01 = frequent)
+shooting_star_frequency: 1       # 0-10 scale (1 = rare default, 10 = frequent)
 
 # --- Seasonal Particles ---
 # Autumn: falling leaves | Spring: cherry blossom petals
 seasonal_particles: true         # Enable seasonal particles (default: true)
-seasonal_particle_density: 1.0   # Particle density (0.5 = fewer, 2.0 = more)
+seasonal_particle_density: 10    # 0-10 scale (0 = none, 10 = default density)
 
 # --- Rain ---
-rain_intensity: 1.0              # Rain drop density, multiplied by the weather state (0 = none, 2.0 = heavy)
+rain_intensity: 10               # 0-10 scale, multiplied by the weather state (0 = none, 10 = default)
 
 # --- Aurora Borealis ---
 # Requires the NOAA Aurora integration: https://www.home-assistant.io/integrations/noaa_aurora/
@@ -337,6 +337,10 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.43.14
+- Rescale the shooting-star frequency, seasonal particle density, and rain intensity sliders to a 0-10 range with the previous default at 10, enabling much finer low-end control
+- Note: existing explicit values for these three options are interpreted on the new 0-10 scale and must be rescaled
 
 ### v1.43.13
 - Add visual-editor sliders for shooting-star frequency, seasonal particle density, and rain intensity
