@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.4
+ * @version 1.43.5
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1033,7 +1033,7 @@ class HouseCard extends HTMLElement {
 
         const current = document.createElement('span');
         current.className = 'thermostat-badge__current';
-        current.textContent = `Now ${currentTemperature}`;
+        current.textContent = currentTemperature;
 
         const target = document.createElement('span');
         target.className = 'thermostat-badge__target';
@@ -3280,7 +3280,8 @@ class HouseCard extends HTMLElement {
               display: flex;
               align-items: center;
               gap: 6px;
-              max-width: min(215px, calc(100% - 12px));
+              box-sizing: border-box;
+              max-width: min(200px, calc(100% - 12px));
               padding: 6px 8px;
               border: 1px solid rgba(255,255,255, calc(var(--badge-opacity, 0.75) * 0.2));
               border-radius: 12px;

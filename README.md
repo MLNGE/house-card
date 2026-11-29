@@ -336,6 +336,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.5
+- Reduce the thermostat badge width while keeping current and set temperatures clear
+
 ### v1.43.4
 - Move aircraft paths closer to the top edge while keeping their click targets usable
 
