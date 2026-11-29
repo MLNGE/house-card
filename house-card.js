@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.2
+ * @version 2.0.3
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -49,7 +49,7 @@ const NUMERIC_CONFIG_KEYS = [
     'scale', 'background_zoom', 'badge_opacity', 'image_x_offset', 'image_y_offset',
     'moon_position_x', 'moon_position_y', 'moon_size', 'sun_position_x', 'sun_position_y',
     'sun_size', 'aurora_intensity', 'rain_intensity', 'seasonal_particle_density',
-    'shooting_star_frequency', 'thermostat_x', 'thermostat_y'
+    'shooting_star_frequency', 'thermostat_x', 'thermostat_y', 'animation_fps'
 ];
 const POWER_STATION_SUFFIXES = [
     { suffix: "ac_charge_limit", domain: "number", label: "AC Charge Limit", icon: "mdi:current-ac" },
@@ -90,6 +90,11 @@ class HouseCard extends HTMLElement {
       this._animationFrame = null;
       this._idleTimer = null;
       this._lastFrameAt = 0;
+      this._lastDrawAt = 0;
+      this._animationFps = 30;
+      this._frameInterval = 1000 / 30;
+      this._lastAircraftDomAt = 0;
+      this._lastAircraftEntity = undefined;
       this._canvas = null;
       this._ctx = null;
       this._canvasWidth = 0;
@@ -206,6 +211,7 @@ class HouseCard extends HTMLElement {
         seasonal_particles: true,
         seasonal_particle_density: 10,
         rain_intensity: 10,
+        animation_fps: 30,
         aurora_entity: null,  // Optional: binary_sensor for NOAA aurora visibility
         aurora_intensity: 0.75,
         aircraft_entity: "sensor.flightradar24_current_in_area",
@@ -307,6 +313,12 @@ class HouseCard extends HTMLElement {
             this._env = null;
             this._envAt = 0;
             this._lastSunElevation = null;
+            this._lastAircraftEntity = undefined;
+            const configuredFps = Number(normalizedConfig.animation_fps);
+            this._animationFps = Number.isFinite(configuredFps)
+                ? Math.min(60, Math.max(5, configuredFps))
+                : 30;
+            this._frameInterval = 1000 / this._animationFps;
             this._reduceMotion = this._prefersReducedMotion();
             this._decorationsRendered = false; // Reset so decorations re-render on config change
             this._lastPowerStationData = null;
@@ -411,6 +423,7 @@ class HouseCard extends HTMLElement {
         this._idleTimer = null;
       }
       this._lastFrameAt = 0;
+      this._lastDrawAt = 0;
     }
 
     _restartAnimation() {
@@ -634,6 +647,8 @@ class HouseCard extends HTMLElement {
     _updateAircraft() {
       const entityId = this._config.aircraft_entity;
       const entity = entityId ? this._hass.states[entityId] : null;
+      if (entity === this._lastAircraftEntity) return;
+      this._lastAircraftEntity = entity;
       const attributes = entity?.attributes;
       const bounds = this._parseAircraftBounds(attributes?.bounds);
       const isAvailable = entity && entity.state !== 'unknown' && entity.state !== 'unavailable';
@@ -777,12 +792,14 @@ class HouseCard extends HTMLElement {
       const height = this._canvasHeight;
       const bounds = this._aircraftBounds;
       if (!bounds || width <= 0 || height <= 0 || this._aircraftFlights.length === 0) {
-        this._updateAircraftTargets([], width, height);
+        if (this._aircraftTargets.size) this._updateAircraftTargets([], width, height);
         return;
       }
+      if (timestamp - this._lastAircraftDomAt < 40) return;
+      this._lastAircraftDomAt = timestamp;
 
       const duration = this._aircraftInterpolationDuration;
-      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const reduceMotion = this._reduceMotion;
       const snapshotProgress = !reduceMotion && duration > 0
         ? Math.min(1, Math.max(0, (timestamp - this._aircraftUpdatedAt) / duration))
         : 1;
@@ -852,8 +869,7 @@ class HouseCard extends HTMLElement {
           this._aircraftLayer.appendChild(target);
         }
 
-        target.style.left = `${plane.x}px`;
-        target.style.top = `${plane.y}px`;
+        target.style.transform = `translate(-50%, -50%) translate3d(${plane.x}px, ${plane.y}px, 0)`;
         const nearLeft = plane.x < 98;
         const nearRight = plane.x > width - 98;
         const alignLeft = nearLeft && (!nearRight || plane.x < width / 2);
@@ -3353,6 +3369,8 @@ class HouseCard extends HTMLElement {
           }
           .aircraft-target {
               position: absolute;
+              top: 0;
+              left: 0;
               width: 44px;
               height: 44px;
               transform: translate(-50%, -50%);
@@ -4057,6 +4075,24 @@ class HouseCard extends HTMLElement {
       return this._flashOpacity > 0 || Boolean(this._lightningBolt);
     }
 
+    _sceneFrameInterval(env) {
+      const cap = 1000 / this._animationFps;
+      let interval = 1000 / 12;
+      if (RAIN_STATES.has(env.wState) || SNOW_STATES.has(env.wState) || LIGHTNING_STATES.has(env.wState)) {
+        interval = 1000 / 30;
+      } else if (
+        (env.isNight && env.auroraActive && (this._config.aurora_intensity ?? 1) > 0) ||
+        (this._config.seasonal_particles !== false
+          && (this._config.seasonal_particle_density ?? 10) > 0
+          && ['autumn', 'fall', 'spring'].includes(env.season))
+      ) {
+        interval = 1000 / 24;
+      } else if (CLOUD_STATES.has(env.wState) || env.coverage > 20) {
+        interval = 1000 / 20;
+      }
+      return Math.max(cap, interval);
+    }
+
     _scheduleNextFrame(idle) {
       if (document.hidden || !this._isVisible) return;
       if (idle) {
@@ -4070,12 +4106,9 @@ class HouseCard extends HTMLElement {
     }
 
     _ensureAnimation() {
-      if (this._idleTimer) {
-        clearTimeout(this._idleTimer);
-        this._idleTimer = null;
-        this._lastFrameAt = 0;
-      }
-      if (this._animationFrame) return;
+      // A queued rAF or idle timeout already covers the next redraw. Restarting
+      // here made every unrelated hass state update force a full canvas frame.
+      if (this._animationFrame || this._idleTimer) return;
       if (this._canvas && this._ctx && this._hass && this._isVisible && !document.hidden) {
         if (this._stars.length === 0) this._initStars();
         this._animate();
@@ -4088,6 +4121,11 @@ class HouseCard extends HTMLElement {
       if (document.visibilityState === 'hidden') return;
 
       const now = Date.now();
+      if (this._lastDrawAt && now - this._lastDrawAt < this._frameInterval - 1) {
+        this._scheduleNextFrame(false);
+        return;
+      }
+      this._lastDrawAt = now;
       const dtMs = this._lastFrameAt ? Math.min(100, Math.max(0, now - this._lastFrameAt)) : 1000 / 60;
       this._lastFrameAt = now;
       const dt = dtMs / (1000 / 60);
@@ -4159,6 +4197,7 @@ class HouseCard extends HTMLElement {
       }
 
       this._drawAircraft(now);
+      this._frameInterval = this._sceneFrameInterval(env);
       this._scheduleNextFrame(reduced || !this._isSceneBusy(env));
     }
 
@@ -4726,7 +4765,7 @@ class HouseCard extends HTMLElement {
             this._ctx.beginPath();
 
             // Number of horizontal sample points
-            const steps = Math.ceil(W / 4);
+            const steps = Math.ceil(W / 8);
 
             // Top edge of the band
             const topPoints = [];
@@ -4771,12 +4810,6 @@ class HouseCard extends HTMLElement {
 
             this._ctx.fillStyle = grad;
             this._ctx.fill();
-
-            // Add a soft glow around the band
-            this._ctx.shadowColor = `hsla(${coreH}, 90%, 60%, ${alpha * 0.3})`;
-            this._ctx.shadowBlur = 15;
-            this._ctx.fill();
-            this._ctx.shadowBlur = 0;
         }
 
         this._ctx.restore();
@@ -4904,6 +4937,7 @@ const EDITOR_SCHEMA = [
     { name: "shooting_star_frequency", default: 1, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
     { name: "seasonal_particle_density", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
     { name: "rain_intensity", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
+    { name: "animation_fps", default: 30, selector: { number: { min: 5, max: 60, step: 5, mode: "slider" } } },
     {
         type: "grid",
         name: "Debug",
@@ -4952,6 +4986,7 @@ const EDITOR_LABELS = {
     seasonal_particles: "Seasonal Particles",
     seasonal_particle_density: "Seasonal Particle Density",
     rain_intensity: "Rain Intensity",
+    animation_fps: "Animation FPS",
     window_lights_debug: "Debug Window Lights",
     nav_links_debug: "Debug Nav Links",
     decorations_debug: "Debug Decorations",
