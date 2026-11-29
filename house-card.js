@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.1
+ * @version 2.0.2
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -4971,7 +4971,7 @@ const EDITOR_GROUPS = [
     {
         title: "Weather & Integrations",
         description: "Connect the entities and devices that power the card.",
-        fields: ["weather_entity", "season_entity", "sun_entity", "aurora_entity", "aircraft_entity", "cloud_coverage_entity", "wind_speed_entity", "wind_direction_entity", "sun_elevation_entity", "moon_entity", "power_station_device_id", "oukitel_integration_id"]
+        fields: ["weather_entity", "season_entity", "sun_entity", "aurora_entity", "aircraft_entity", "cloud_coverage_entity", "wind_speed_entity", "wind_direction_entity", "sun_elevation_entity", "moon_entity"]
     },
     {
         title: "Thermostat Badge",
@@ -5259,7 +5259,10 @@ class HouseCardEditor extends HTMLElement {
 
         const { section: powerStationSection, content: powerStationContent } = this._createSection(
             "Power Station Tile",
-            "Set the tile's size and position on the background."
+            "Choose the power station device and set the tile's size and position on the background."
+        );
+        powerStationContent.appendChild(
+            this._createForm(this._getSchema(["power_station_device_id", "oukitel_integration_id"]))
         );
         this._psSlidersContainer = document.createElement("div");
         this._psSlidersContainer.className = "ps-sliders";
