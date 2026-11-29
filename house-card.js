@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.17
+ * @version 1.43.18
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -4018,7 +4018,7 @@ class HouseCard extends HTMLElement {
     _createCloud(randomX) {
         const puffs = []; const numPuffs = 4 + Math.floor(Math.random() * 4); const cloudWidth = 100 + Math.random() * 80;
         for (let j = 0; j < numPuffs; j++) puffs.push({ xOffset: (Math.random() * cloudWidth) - (cloudWidth/2), yOffset: (Math.random() * 30) - 15, radius: 25 + Math.random() * 20, opacity: 0.1 + Math.random() * 0.2 });
-        return { x: randomX ? Math.random() * (this._canvas ? this._canvas.width : 300) : -150, y: (0.05 + Math.random() * 0.5) * (this._canvas ? this._canvas.height : 200), scale: 0.8 + Math.random() * 0.4, puffs: puffs };
+        return { x: randomX ? Math.random() * (this._canvas ? this._canvas.width : 300) : -150, y: (0.02 + Math.random() * 0.2) * (this._canvas ? this._canvas.height : 200), scale: 0.8 + Math.random() * 0.4, puffs: puffs };
     }
 
     _drawRain(intensity, windDirX, windSpeed) {

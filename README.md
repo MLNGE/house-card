@@ -338,6 +338,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.18
+- Confine clouds to the top 2-22% of the card height so they stop covering the upper half
+
 ### v1.43.17
 - Spread the initial cloud fill across the full width and upper sky instead of streaming every cloud from one edge as a single clump
 - Give each cloud a randomized drift speed so the formation stretches apart over time
