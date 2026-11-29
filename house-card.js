@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.6
+ * @version 2.0.7
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -49,7 +49,7 @@ const NUMERIC_CONFIG_KEYS = [
     'scale', 'background_zoom', 'badge_opacity', 'image_x_offset', 'image_y_offset',
     'moon_position_x', 'moon_position_y', 'moon_size', 'sun_position_x', 'sun_position_y',
     'sun_size', 'aurora_intensity', 'rain_intensity', 'seasonal_particle_density',
-    'shooting_star_frequency', 'thermostat_x', 'thermostat_y', 'animation_fps'
+    'shooting_star_frequency', 'thermostat_x', 'thermostat_y', 'animation_fps', 'canvas_resolution'
 ];
 const POWER_STATION_SUFFIXES = [
     { suffix: "ac_charge_limit", domain: "number", label: "AC Charge Limit", icon: "mdi:current-ac" },
@@ -100,6 +100,8 @@ class HouseCard extends HTMLElement {
       this._canvasWidth = 0;
       this._canvasHeight = 0;
       this._canvasDpr = 0;
+      this._canvasScale = 1;
+      this._canvasRenderScale = 0;
       this._resizeObserver = null;
       this._reduceMotion = false;
       this._motionQuery = null;
@@ -213,6 +215,8 @@ class HouseCard extends HTMLElement {
         seasonal_particle_density: 10,
         rain_intensity: 10,
         animation_fps: 30,
+        canvas_resolution: 1,
+        badge_blur: true,
         aurora_entity: null,  // Optional: binary_sensor for NOAA aurora visibility
         aurora_intensity: 0.75,
         aircraft_entity: "sensor.flightradar24_current_in_area",
@@ -320,6 +324,11 @@ class HouseCard extends HTMLElement {
                 ? Math.min(60, Math.max(5, configuredFps))
                 : 30;
             this._frameInterval = 1000 / this._animationFps;
+            const configuredResolution = Number(normalizedConfig.canvas_resolution);
+            this._canvasScale = Number.isFinite(configuredResolution)
+                ? Math.min(1, Math.max(0.5, configuredResolution))
+                : 1;
+            this._canvasDpr = -1;
             this._reduceMotion = this._prefersReducedMotion();
             this._decorationsRendered = false; // Reset so decorations re-render on config change
             this._lastPowerStationData = null;
@@ -514,6 +523,7 @@ class HouseCard extends HTMLElement {
     _updateData() {
       if (!this._hass || !this.shadowRoot.querySelector('.card')) return;
 
+      this.shadowRoot.querySelector('.card').classList.toggle('no-backdrop-blur', this._config.badge_blur === false);
       this._warnMissingEntities();
 
       const imageKey = [
@@ -3363,6 +3373,13 @@ class HouseCard extends HTMLElement {
           @keyframes pulse-3 { 0% { transform: scale(0.9); opacity: 0.4; } 50% { transform: scale(1.2); opacity: 0.7; } 100% { transform: scale(0.9); opacity: 0.4; } }
 
           canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+          .card.no-backdrop-blur .badge,
+          .card.no-backdrop-blur .thermostat-badge,
+          .card.no-backdrop-blur .power-station-tile,
+          .card.no-backdrop-blur .aircraft-dialog {
+              backdrop-filter: none;
+              -webkit-backdrop-filter: none;
+          }
 
           .seasonal-particles-layer {
               position: absolute;
@@ -4045,16 +4062,20 @@ class HouseCard extends HTMLElement {
       if (!card) return;
       const width = Math.max(1, card.clientWidth);
       const height = Math.max(1, card.clientHeight);
-      const dpr = window.devicePixelRatio || 1;
-      const changed = width !== this._canvasWidth || height !== this._canvasHeight || dpr !== this._canvasDpr;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const scale = this._canvasScale || 1;
+      const effectiveScale = dpr * scale;
+      const changed = width !== this._canvasWidth || height !== this._canvasHeight
+        || dpr !== this._canvasDpr || scale !== this._canvasRenderScale;
       if (!changed) return;
 
       this._canvasWidth = width;
       this._canvasHeight = height;
       this._canvasDpr = dpr;
-      this._canvas.width = Math.round(width * dpr);
-      this._canvas.height = Math.round(height * dpr);
-      this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this._canvasRenderScale = scale;
+      this._canvas.width = Math.round(width * effectiveScale);
+      this._canvas.height = Math.round(height * effectiveScale);
+      this._ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
       this._updateSeasonalLayerHeight();
       if (this._stars.length) this._initStars();
     }
@@ -4166,7 +4187,7 @@ class HouseCard extends HTMLElement {
       this._lastFrameAt = now;
       const dt = dtMs / (1000 / 60);
 
-      if (this._canvasDpr !== (window.devicePixelRatio || 1)) this._resizeCanvas();
+      if (this._canvasDpr !== Math.min(window.devicePixelRatio || 1, 2)) this._resizeCanvas();
       if (this._canvasWidth <= 0 || this._canvasHeight <= 0) {
         this._resizeCanvas();
         if (this._canvasWidth <= 0 || this._canvasHeight <= 0) {
@@ -4896,6 +4917,8 @@ const EDITOR_SCHEMA = [
     { name: "seasonal_particle_density", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
     { name: "rain_intensity", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
     { name: "animation_fps", default: 30, selector: { number: { min: 5, max: 60, step: 5, mode: "slider" } } },
+    { name: "canvas_resolution", default: 1, selector: { number: { min: 0.5, max: 1, step: 0.05, mode: "slider" } } },
+    { name: "badge_blur", default: true, selector: { boolean: {} } },
     {
         type: "grid",
         name: "Debug",
@@ -4945,6 +4968,8 @@ const EDITOR_LABELS = {
     seasonal_particle_density: "Seasonal Particle Density",
     rain_intensity: "Rain Intensity",
     animation_fps: "Animation FPS",
+    canvas_resolution: "Canvas Resolution",
+    badge_blur: "Badge Glass Blur",
     window_lights_debug: "Debug Window Lights",
     nav_links_debug: "Debug Nav Links",
     decorations_debug: "Debug Decorations",
@@ -4975,6 +5000,11 @@ const EDITOR_GROUPS = [
         title: "Visual Effects",
         description: "Enable ambient effects and tune their intensity.",
         fields: ["moon_glow", "sun_glow", "sun_rays", "sky_gradient", "shooting_stars", "shooting_star_frequency", "seasonal_particles", "seasonal_particle_density", "rain_intensity"]
+    },
+    {
+        title: "Performance",
+        description: "Lower the frame rate, canvas resolution, or glass blur to reduce CPU and GPU load.",
+        fields: ["animation_fps", "canvas_resolution", "badge_blur"]
     },
     {
         title: "Debug",
