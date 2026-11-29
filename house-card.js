@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.12
+ * @version 1.43.13
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -156,6 +156,7 @@ class HouseCard extends HTMLElement {
         shooting_star_frequency: 0.002,
         seasonal_particles: true,
         seasonal_particle_density: 1.0,
+        rain_intensity: 1.0,
         aurora_entity: null,  // Optional: binary_sensor for NOAA aurora visibility
         aurora_intensity: 0.75,
         aircraft_entity: "sensor.flightradar24_current_in_area",
@@ -3869,7 +3870,8 @@ class HouseCard extends HTMLElement {
          this._drawClouds(windDirX, moveSpeed, density);
       }
       if (['rainy','pouring','lightning','lightning-rainy'].includes(wState)) {
-          this._drawRain(wState === 'pouring' ? 2 : 1, windDirX, moveSpeed);
+          const rainIntensity = (wState === 'pouring' ? 2 : 1) * (this._config.rain_intensity ?? 1);
+          this._drawRain(rainIntensity, windDirX, moveSpeed);
       } else if (['snowy','snowy-rainy'].includes(wState)) {
           this._drawSnow(windDirX, moveSpeed);
       } 
@@ -4520,7 +4522,10 @@ const EDITOR_SCHEMA = [
             { name: "sun_rays", default: true, selector: { boolean: {} } },
             { name: "sky_gradient", default: true, selector: { boolean: {} } },
             { name: "shooting_stars", default: true, selector: { boolean: {} } },
-            { name: "seasonal_particles", default: true, selector: { boolean: {} } }
+            { name: "shooting_star_frequency", default: 0.002, selector: { number: { min: 0, max: 0.02, step: 0.001, mode: "slider" } } },
+            { name: "seasonal_particles", default: true, selector: { boolean: {} } },
+            { name: "seasonal_particle_density", default: 1.0, selector: { number: { min: 0, max: 3, step: 0.1, mode: "slider" } } },
+            { name: "rain_intensity", default: 1.0, selector: { number: { min: 0, max: 3, step: 0.1, mode: "slider" } } }
         ]
     },
     {
@@ -4562,7 +4567,10 @@ const EDITOR_LABELS = {
     sun_rays: "Sun Rays",
     sky_gradient: "Sky Gradients",
     shooting_stars: "Shooting Stars",
+    shooting_star_frequency: "Shooting Star Frequency",
     seasonal_particles: "Seasonal Particles",
+    seasonal_particle_density: "Seasonal Particle Density",
+    rain_intensity: "Rain Intensity",
     window_lights_debug: "Debug Window Lights",
     nav_links_debug: "Debug Nav Links",
     decorations_debug: "Debug Decorations",
@@ -4591,8 +4599,8 @@ const EDITOR_GROUPS = [
     },
     {
         title: "Visual Effects",
-        description: "Enable or disable ambient effects shown on the card.",
-        fields: ["moon_glow", "sun_glow", "sun_rays", "sky_gradient", "shooting_stars", "seasonal_particles"]
+        description: "Enable ambient effects and tune their intensity.",
+        fields: ["moon_glow", "sun_glow", "sun_rays", "sky_gradient", "shooting_stars", "shooting_star_frequency", "seasonal_particles", "seasonal_particle_density", "rain_intensity"]
     },
     {
         title: "Debug",

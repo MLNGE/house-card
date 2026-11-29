@@ -189,6 +189,9 @@ shooting_star_frequency: 0.002   # Spawn frequency (0.001 = rare, 0.01 = frequen
 seasonal_particles: true         # Enable seasonal particles (default: true)
 seasonal_particle_density: 1.0   # Particle density (0.5 = fewer, 2.0 = more)
 
+# --- Rain ---
+rain_intensity: 1.0              # Rain drop density, multiplied by the weather state (0 = none, 2.0 = heavy)
+
 # --- Aurora Borealis ---
 # Requires the NOAA Aurora integration: https://www.home-assistant.io/integrations/noaa_aurora/
 # The animation displays wavering green/purple bands across the night sky
@@ -334,6 +337,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.43.13
+- Add visual-editor sliders for shooting-star frequency, seasonal particle density, and rain intensity
 
 ### v1.43.12
 - Remove the non-functional `language` setting from the card config, visual editor, and documentation
