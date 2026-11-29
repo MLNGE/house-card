@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.4
+ * @version 2.0.5
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -93,6 +93,8 @@ class HouseCard extends HTMLElement {
       this._lastDrawAt = 0;
       this._lastLeafDrawAt = 0;
       this._particlesDrawn = false;
+      this._particleRects = [];
+      this._particleFullClear = true;
       this._animationFps = 30;
       this._frameInterval = 1000 / 30;
       this._lastAircraftDomAt = 0;
@@ -4018,9 +4020,13 @@ class HouseCard extends HTMLElement {
       this._canvas.height = Math.round(height * dpr);
       this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (this._particleCanvas && this._particleCtx) {
-        this._particleCanvas.width = Math.round(width * dpr);
-        this._particleCanvas.height = Math.round(height * dpr);
-        this._particleCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // Leaves are soft, transparent shapes; CSS-pixel resolution keeps the
+        // 60 fps clear/draw cost down without a visible quality loss.
+        this._particleCanvas.width = Math.round(width);
+        this._particleCanvas.height = Math.round(height);
+        this._particleCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this._particleRects = [];
+        this._particleFullClear = true;
       }
       if (this._stars.length) this._initStars();
     }
@@ -4160,14 +4166,23 @@ class HouseCard extends HTMLElement {
           : 1000 / 60;
         this._lastLeafDrawAt = now;
         if (this._particleCtx) {
-          this._particleCtx.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
-          this._drawSeasonalParticles(env.windDirX, env.moveSpeed, leafDtMs / (1000 / 60));
+          if (this._particleFullClear) {
+            this._particleCtx.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
+            this._particleFullClear = false;
+          } else {
+            this._particleRects.forEach(([x, y, w, h]) => {
+              this._particleCtx.clearRect(x, y, w, h);
+            });
+          }
+          this._particleRects = this._drawSeasonalParticles(env.windDirX, env.moveSpeed, leafDtMs / (1000 / 60)) || [];
           this._particlesDrawn = true;
         }
       } else if (this._particlesDrawn) {
         this._particleCtx?.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
         this._seasonalParticles.length = 0;
         this._seasonalAccumulator = 0;
+        this._particleRects = [];
+        this._particleFullClear = true;
         this._particlesDrawn = false;
         this._lastLeafDrawAt = 0;
       }
@@ -4569,7 +4584,7 @@ class HouseCard extends HTMLElement {
         if (season !== 'autumn' && season !== 'fall' && season !== 'spring') {
             this._seasonalParticles = [];
             this._seasonalAccumulator = 0;
-            return;
+            return [];
         }
 
         const density = (this._config.seasonal_particle_density ?? 10) / 10;
@@ -4583,6 +4598,13 @@ class HouseCard extends HTMLElement {
             }
             this._seasonalAccumulator -= 1;
         }
+
+        // Record where each particle is about to be drawn so only those
+        // regions need clearing next frame instead of the whole canvas.
+        const dirtyRects = this._seasonalParticles.map((p) => {
+            const radius = p.size * 1.5 + 16;
+            return [p.x - radius, p.y - radius, radius * 2, radius * 2];
+        });
 
         // Draw and update particles
         for (let i = this._seasonalParticles.length - 1; i >= 0; i--) {
@@ -4600,6 +4622,7 @@ class HouseCard extends HTMLElement {
                 this._seasonalParticles.splice(i, 1);
             }
         }
+        return dirtyRects;
     }
     
     _spawnSeasonalParticle(season, windDirX) {

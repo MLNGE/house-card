@@ -200,7 +200,8 @@ animation_fps: 30                # FPS cap for the sky scene (5-60, default: 30)
 # The sky scene throttles per effect: rain/snow 30 fps, aurora 24 fps, clouds 20 fps,
 # and clear night skies 12 fps. Idle scenes only redraw once per second.
 # Autumn leaves and spring petals run on a separate 60 fps layer so they stay smooth
-# without forcing the full sky scene to redraw at that rate.
+# without forcing the full sky scene to redraw at that rate. That layer renders at CSS
+# pixel resolution and only clears the regions the leaves occupied last frame.
 
 # --- Aurora Borealis ---
 # Requires the NOAA Aurora integration: https://www.home-assistant.io/integrations/noaa_aurora/
@@ -347,6 +348,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.0.5
+- Cut the leaf layer's fill cost: CSS-pixel-resolution canvas and per-leaf dirty-rect clearing instead of a full-screen clear every frame
 
 ### v2.0.4
 - Move autumn leaves and spring petals onto a dedicated 60 fps canvas layer, keeping them smooth while the sky scene stays on its 12-30 fps budget
