@@ -341,6 +341,10 @@ Examples:
 
 ## Changelog
 
+### v2.0.1
+- Move numeric sliders in the visual editor (appearance, thermostat position, shooting-star frequency, particle density, rain intensity) out of two-column grids so they use clean full-width rows
+- Migrate pre-1.43.14 shooting-star frequency values (below 0.1) to the 0-10 editor scale
+
 ### v2.0.0
 - Render weather effects at the device pixel ratio, so rain, clouds, stars, and glows stay sharp on HiDPI displays
 - Make every animation time-based so speed, spawning, fading, and lightning are identical at 60 Hz and 120 Hz

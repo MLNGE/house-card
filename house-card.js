@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.0
+ * @version 2.0.1
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -35,6 +35,16 @@ const CLOUD_STATES = new Set([
     'partlycloudy', 'cloudy', 'rainy', 'pouring', 'hail', 'lightning', 'lightning-rainy',
     'snowy', 'snowy-rainy', 'fog', 'windy', 'windy-variant', 'exceptional'
 ]);
+function migrateEffectScales(config) {
+    const migrated = { ...config };
+    const frequency = Number(migrated.shooting_star_frequency);
+    // Values below 0.1 belong to the pre-1.43.14 0-0.02 scale.
+    if (Number.isFinite(frequency) && frequency > 0 && frequency < 0.1) {
+        migrated.shooting_star_frequency = Math.min(10, Math.round((frequency / 0.002) * 10) / 10);
+    }
+    return migrated;
+}
+
 const NUMERIC_CONFIG_KEYS = [
     'scale', 'background_zoom', 'badge_opacity', 'image_x_offset', 'image_y_offset',
     'moon_position_x', 'moon_position_y', 'moon_size', 'sun_position_x', 'sun_position_y',
@@ -264,7 +274,7 @@ class HouseCard extends HTMLElement {
 
         setConfig(config) {
             this._validateConfig(config);
-            const incomingConfig = config || {};
+            const incomingConfig = migrateEffectScales(config || {});
             const defaults = this.constructor.getStubConfig();
             const normalizedConfig = { ...defaults, ...incomingConfig };
             normalizedConfig.rooms = Array.isArray(incomingConfig.rooms) ? incomingConfig.rooms : [];
@@ -4858,17 +4868,11 @@ customElements.define('house-countdown-presets', HouseCountdownPresets);
 const EDITOR_SCHEMA = [
     { name: "title", selector: { text: {} } },
     { name: "image_path", default: DEFAULT_IMAGE_PATH, selector: { text: {} } },
-    {
-        type: "grid",
-        name: "",
-        schema: [
-            { name: "scale", default: 1.0, selector: { number: { min: 0.1, max: 3, step: 0.1, mode: "slider" } } },
-            { name: "background_zoom", default: 1.0, selector: { number: { min: 0.1, max: 3, step: 0.1, mode: "slider" } } },
-            { name: "badge_opacity", default: 0.75, selector: { number: { min: 0, max: 1, step: 0.05, mode: "slider" } } },
-            { name: "image_x_offset", default: 0, selector: { number: { min: -1000, max: 1000, step: 1, mode: "box" } } },
-            { name: "image_y_offset", default: 0, selector: { number: { min: -1000, max: 1000, step: 1, mode: "box" } } }
-        ]
-    },
+    { name: "scale", default: 1.0, selector: { number: { min: 0.1, max: 3, step: 0.1, mode: "slider" } } },
+    { name: "background_zoom", default: 1.0, selector: { number: { min: 0.1, max: 3, step: 0.1, mode: "slider" } } },
+    { name: "badge_opacity", default: 0.75, selector: { number: { min: 0, max: 1, step: 0.05, mode: "slider" } } },
+    { name: "image_x_offset", default: 0, selector: { number: { min: -1000, max: 1000, step: 1, mode: "box" } } },
+    { name: "image_y_offset", default: 0, selector: { number: { min: -1000, max: 1000, step: 1, mode: "box" } } },
     { name: "weather_entity", selector: { entity: { domain: "weather" } } },
     { name: "season_entity", selector: { entity: { domain: "sensor" } } },
     { name: "sun_entity", selector: { entity: { domain: "sun" } } },
@@ -4881,14 +4885,8 @@ const EDITOR_SCHEMA = [
     { name: "moon_entity", selector: { entity: { domain: "sensor" } } },
     { name: "thermostat_entity", selector: { entity: { domain: "climate" } } },
     { name: "thermostat_title", selector: { text: {} } },
-    {
-        type: "grid",
-        name: "Thermostat Position",
-        schema: [
-            { name: "thermostat_x", default: 50, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
-            { name: "thermostat_y", default: 50, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } }
-        ]
-    },
+    { name: "thermostat_x", default: 50, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
+    { name: "thermostat_y", default: 50, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
     { name: "power_station_device_id", selector: { device: {} } },
     { name: "oukitel_integration_id", selector: { text: {} } },
     {
@@ -4900,12 +4898,12 @@ const EDITOR_SCHEMA = [
             { name: "sun_rays", default: true, selector: { boolean: {} } },
             { name: "sky_gradient", default: true, selector: { boolean: {} } },
             { name: "shooting_stars", default: true, selector: { boolean: {} } },
-            { name: "shooting_star_frequency", default: 1, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
-            { name: "seasonal_particles", default: true, selector: { boolean: {} } },
-            { name: "seasonal_particle_density", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
-            { name: "rain_intensity", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } }
+            { name: "seasonal_particles", default: true, selector: { boolean: {} } }
         ]
     },
+    { name: "shooting_star_frequency", default: 1, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
+    { name: "seasonal_particle_density", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
+    { name: "rain_intensity", default: 10, selector: { number: { min: 0, max: 10, step: 0.1, mode: "slider" } } },
     {
         type: "grid",
         name: "Debug",
@@ -5010,7 +5008,7 @@ class HouseCardEditor extends HTMLElement {
     }
 
     setConfig(config) {
-        this._config = config || {};
+        this._config = migrateEffectScales(config || {});
         this.render();
     }
 
@@ -5163,7 +5161,7 @@ class HouseCardEditor extends HTMLElement {
                 line-height: 1.4;
             }
             .section-content {
-                padding: 0 12px 16px 28px;
+                padding: 0 12px 16px;
             }
             .section-hint {
                 margin: 0 0 12px;
@@ -5211,7 +5209,7 @@ class HouseCardEditor extends HTMLElement {
             }
             @media (max-width: 420px) {
                 .section-content {
-                    padding-left: 20px;
+                    padding: 0 8px 12px;
                 }
                 .ps-row {
                     grid-template-columns: minmax(0, 1fr) 3.5em;
