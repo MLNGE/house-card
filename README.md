@@ -338,6 +338,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.19
+- Stop cloud drift when the wind speed is zero; other weather effects keep their minimum animation speed
+
 ### v1.43.18
 - Confine clouds to the top 2-22% of the card height so they stop covering the upper half
 

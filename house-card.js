@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.18
+ * @version 1.43.19
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -3846,7 +3846,8 @@ class HouseCard extends HTMLElement {
       let wState = this._config.test_weather_state || (wEnt ? this._hass.states[wEnt]?.state : "");
       const { speed, bearing } = this._getWindData();
       const windDirX = (bearing > 180 || bearing < 0) ? 1 : -1;
-      let moveSpeed = speed / 15; if (moveSpeed < 0.2) moveSpeed = 0.2; if (moveSpeed > 6) moveSpeed = 6;
+      let cloudSpeed = speed / 15; if (cloudSpeed < 0) cloudSpeed = 0; if (cloudSpeed > 6) cloudSpeed = 6;
+      let moveSpeed = cloudSpeed < 0.2 ? 0.2 : cloudSpeed;
       
       const sunEnt = this._config.sun_entity || 'sun.sun';
       const isNight = this._config.test_time_of_day 
@@ -3876,7 +3877,7 @@ class HouseCard extends HTMLElement {
             ? Math.max(0.3, clampedCoverage / 100)
             : 0;
       this._drawFog(moveSpeed, windDirX, fogIntensity);
-      this._drawClouds(windDirX, moveSpeed, cloudDensityTarget, cloudTint);
+      this._drawClouds(windDirX, cloudSpeed, cloudDensityTarget, cloudTint);
       if (['rainy','pouring','lightning','lightning-rainy'].includes(wState)) {
           const rainIntensity = (wState === 'pouring' ? 2 : 1) * ((this._config.rain_intensity ?? 10) / 10);
           this._drawRain(rainIntensity, windDirX, moveSpeed);
