@@ -338,6 +338,12 @@ Examples:
 
 ## Changelog
 
+### v1.43.16
+- Ease cloud density and fog intensity toward their targets so weather changes fade instead of popping
+- Spawn, retire, and fade clouds individually; retire the clouds nearest the edge first and remove them only after they fade
+- Tint clouds darker at night and in precipitation or fog states
+- Drive fog population and opacity by cloud coverage and move fog with the wind direction
+
 ### v1.43.15
 - Scale cloud density linearly with cloud coverage (5 clouds at 0%, 10 at 100%) instead of stepped thresholds
 

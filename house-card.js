@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.15
+ * @version 1.43.16
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -69,6 +69,7 @@ class HouseCard extends HTMLElement {
       this._resizeObserver = null;
       
       this._particles = []; this._clouds = []; this._stars = []; this._fogParticles = [];
+      this._cloudDensity = 0; this._fogLevel = 0;
       this._lightningTimer = 0; this._flashOpacity = 0; this._lightningBolt = null;
       
       // Shooting stars
@@ -3863,13 +3864,18 @@ class HouseCard extends HTMLElement {
       if (!isNight) this._drawSun(coverage);
       if (isNight && this._config.shooting_stars !== false) this._handleShootingStars(coverage);
       if (this._config.seasonal_particles !== false) this._drawSeasonalParticles(windDirX, moveSpeed);
-      if (wState === 'fog' || (isNight && ['rainy','cloudy'].includes(wState))) this._drawFog(moveSpeed);
-
-      if ((wState && !['clear-night','sunny'].includes(wState)) || coverage > 20) {
-         const clampedCoverage = Math.min(100, Math.max(0, coverage));
-         const density = 1 + clampedCoverage / 100;
-         this._drawClouds(windDirX, moveSpeed, density);
-      }
+      const clampedCoverage = Math.min(100, Math.max(0, coverage));
+      const cloudsEnabled = (wState && !['clear-night','sunny'].includes(wState)) || clampedCoverage > 20;
+      const cloudDensityTarget = cloudsEnabled ? 1 + clampedCoverage / 100 : 0;
+      const cloudyState = ['rainy','pouring','lightning','lightning-rainy','snowy','snowy-rainy','fog'].includes(wState);
+      const cloudTint = (isNight ? 0.72 : 1) * (cloudyState ? 0.85 : 1);
+      const fogIntensity = wState === 'fog'
+          ? Math.max(0.5, clampedCoverage / 100)
+          : (isNight && ['rainy','cloudy'].includes(wState))
+            ? Math.max(0.3, clampedCoverage / 100)
+            : 0;
+      this._drawFog(moveSpeed, windDirX, fogIntensity);
+      this._drawClouds(windDirX, moveSpeed, cloudDensityTarget, cloudTint);
       if (['rainy','pouring','lightning','lightning-rainy'].includes(wState)) {
           const rainIntensity = (wState === 'pouring' ? 2 : 1) * ((this._config.rain_intensity ?? 10) / 10);
           this._drawRain(rainIntensity, windDirX, moveSpeed);
@@ -3902,59 +3908,98 @@ class HouseCard extends HTMLElement {
     }
 
     // --- WEATHER EFFECTS ---
-    _drawFog(speed) {
-        if (this._fogParticles.length < 10) {
+    _drawFog(speed, dirX, intensity) {
+        this._fogLevel += (intensity - this._fogLevel) * 0.04;
+        if (Math.abs(intensity - this._fogLevel) < 0.005) this._fogLevel = intensity;
+        const level = this._fogLevel;
+
+        if (level < 0.01) {
+            if (this._fogParticles.length) this._fogParticles.length = 0;
+            return;
+        }
+
+        const targetCount = Math.round(4 + 16 * level);
+        if (this._fogParticles.length < targetCount) {
             this._fogParticles.push({
                 x: Math.random() * this._canvas.width,
                 y: this._canvas.height - (Math.random() * 50),
                 radius: 50 + Math.random() * 50,
                 speed: (Math.random() * 0.2) + 0.05
             });
+        } else if (this._fogParticles.length > targetCount) {
+            this._fogParticles.pop();
         }
-        
+
+        this._ctx.globalAlpha = level;
         this._fogParticles.forEach(f => {
-            f.x += f.speed * (speed * 0.5);
+            f.x += f.speed * (speed * 0.5) * dirX;
             if (f.x > this._canvas.width + 100) f.x = -100;
-            
+            else if (f.x < -100) f.x = this._canvas.width + 100;
+
             const g = this._ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.radius);
             g.addColorStop(0, 'rgba(200, 200, 210, 0.15)');
             g.addColorStop(1, 'rgba(200, 200, 210, 0)');
-            
+
             this._ctx.fillStyle = g;
             this._ctx.beginPath();
             this._ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
             this._ctx.fill();
         });
+        this._ctx.globalAlpha = 1;
     }
 
-    _drawClouds(dirX, baseSpeed, density) {
-        const target = Math.floor(5 * density);
-        if (this._clouds.length < target) {
-             const newCloud = this._createCloud(false); 
-             newCloud.x = dirX > 0 ? -200 : this._canvas.width + 200;
-             newCloud.dirX = dirX;
-             this._clouds.push(newCloud);
+    _drawClouds(dirX, baseSpeed, densityTarget, tint = 1) {
+        this._cloudDensity += (densityTarget - this._cloudDensity) * 0.04;
+        if (Math.abs(densityTarget - this._cloudDensity) < 0.005) this._cloudDensity = densityTarget;
+        const target = Math.round(5 * this._cloudDensity);
+
+        const active = this._clouds.reduce((count, cloud) => count + (cloud.alphaTarget === 1 ? 1 : 0), 0);
+        if (active < target) {
+            const cloud = this._createCloud(false);
+            cloud.x = dirX > 0 ? -200 : this._canvas.width + 200;
+            cloud.dirX = dirX;
+            cloud.alpha = 0;
+            cloud.alphaTarget = 1;
+            this._clouds.push(cloud);
+        } else if (active > target) {
+            let retire = null;
+            this._clouds.forEach(cloud => {
+                if (cloud.alphaTarget !== 1) return;
+                const progress = dirX > 0 ? cloud.x : -cloud.x;
+                if (!retire || progress > retire.progress) retire = { cloud, progress };
+            });
+            if (retire) retire.cloud.alphaTarget = 0;
         }
-        if (this._clouds.length > target) this._clouds.pop();
-        
+
+        const red = Math.round(255 * tint);
+        const green = Math.round(255 * tint);
+        const blue = Math.round(255 * Math.min(1, tint + 0.05));
+
         // Update and draw clouds
         for (let i = this._clouds.length - 1; i >= 0; i--) {
             const cloud = this._clouds[i];
+            const goal = cloud.alphaTarget === 1 ? 1 : 0;
+            cloud.alpha += (goal - cloud.alpha) * 0.06;
             cloud.x += baseSpeed * 0.3 * dirX;
-            
-            // Remove clouds that have exited the screen
-            if (cloud.x > this._canvas.width + 200 || cloud.x < -200) {
+
+            // Remove clouds that have exited the screen or fully faded out
+            if (
+                cloud.x > this._canvas.width + 200 ||
+                cloud.x < -200 ||
+                (cloud.alphaTarget === 0 && cloud.alpha < 0.01)
+            ) {
                 this._clouds.splice(i, 1);
                 continue;
             }
-            
+
             this._ctx.save();
+            this._ctx.globalAlpha = cloud.alpha;
             this._ctx.translate(cloud.x, cloud.y);
             this._ctx.scale(cloud.scale, cloud.scale);
             cloud.puffs.forEach(puff => {
                 const gradient = this._ctx.createRadialGradient(puff.xOffset, puff.yOffset, 0, puff.xOffset, puff.yOffset, puff.radius);
-                gradient.addColorStop(0, `rgba(255, 255, 255, ${puff.opacity * 0.8})`);
-                gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+                gradient.addColorStop(0, `rgba(${red}, ${green}, ${blue}, ${puff.opacity * 0.8})`);
+                gradient.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
                 this._ctx.fillStyle = gradient;
                 this._ctx.beginPath();
                 this._ctx.arc(puff.xOffset, puff.yOffset, puff.radius, 0, Math.PI * 2);
