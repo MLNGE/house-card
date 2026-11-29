@@ -12,7 +12,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 |---------|-------------|
 | 🖼️ **Any Background** | Use your own images: house renders, floorplans, photos, pixel art |
 | ⛈️ **Weather Animations** | Rain, snow, fog, lightning, clouds — all animated on canvas |
-| ✈️ **Live Aircraft** | Follow nearby flights, reveal callsigns on hover, and inspect details on click |
+| ✈️ **Live Aircraft** | Follow nearby flights; click a plane for its route, flight details, and Flightradar24 link |
 | ☀️ **Sun & Moon** | Realistic celestial bodies with accurate phases and animated glow |
 | � **Sky Gradients** | Dynamic sunrise/sunset colors that transition smoothly throughout the day |
 | 🌠 **Atmospheric Effects** | Shooting stars, seasonal particles (autumn leaves, cherry blossoms) |
@@ -27,7 +27,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 ## Features
 
 - ⛈️ **Weather Animations** - Rain, snow, fog, lightning, clouds, and stars
-- ✈️ **Live Aircraft** - Follow curved east/west flights; reveal callsigns on hover and altitude/direction on click
+- ✈️ **Live Aircraft** - Follow curved east/west flights; click a plane to see its callsign, route, altitude, direction, and Flightradar24 link
 - ☀️ **Daytime Sun** - Realistic sun with subtle atmospheric glow and light beams
 - 🌙 **Moon Phases** - Realistic moon rendering with accurate illumination and animated glow
 - 🌅 **Sky Gradients** - Beautiful sunrise/sunset color transitions based on real sun elevation
@@ -336,6 +336,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.7
+- Replace the aircraft hover label with a top-layer click dialog showing the callsign, airport route, altitude, direction, and Flightradar24 link
+
 ### v1.43.6
 - Use a flame for heat and a power-off icon for off thermostat modes; keep auto labeled
 
@@ -350,68 +353,6 @@ Examples:
 
 ### v1.43.2
 - Show plane-only FlightRadar24 markers with callsigns on hover and flight details on click
-
-### v1.43.1
-- Animate FlightRadar24 aircraft along curved east/west paths above the house
-
-### v1.42.1
-- Restore HVAC-mode colors for the thermostat badge
-- Add an optional custom thermostat badge title
-
-### v1.41.1
-- Make the thermostat badge more compact
-
-### v1.41.0
-- Add a visual-editor-configurable thermostat badge for climate entities with adjustable position and More Info access
-
-### v1.40.9
-- Hide the dehumidifier fan indicator while the device is unavailable
-
-### v1.40.8
-- Prevent power-station long presses from also opening the detail view
-
-### v1.40.7
-- Fix long-press menus opening at incorrect positions on scrolled pages
-
-### v1.40.6
-- Hide the dehumidifier fan indicator while the device is off
-
-### v1.40.5
-- Organize the visual editor into collapsible sections and separate YAML mapping editors
-
-### v1.40.4
-- Align the rotating dehumidifier fan over the room temperature indicator
-
-### v1.40.3
-- Use a custom centered fan rotor to prevent visual wobble while spinning
-
-### v1.40.2
-- Center the rotating dehumidifier fan icon to prevent wobble
-
-### v1.40.1
-- Replace the room-badge dehumidifier status dot with a compact fan icon that spins while on
-
-### v1.40.0
-- Add a compact live on/off indicator to room badges with a configured dehumidifier
-
-### v1.39.0
-- Add optional room-level dehumidifier controls for switch and humidifier entities
-- Show live device statistics while the dehumidifier is on, with a link to its Home Assistant device page
-
-### v1.36.1
-- Fix crash when clicking the power station tile (single tap) caused by an internal entity map resolution error
-
-### v1.36.0
-- Fix long-press menu on power station tile not working after the tile re-renders
-- Fix single-entity badge long-press opening More Info for the wrong entity
-
-### v1.35.0
-- Power station tile now re-renders when AC output or USB output switch state changes
-- Long-press menus (badge and power station) now flip above the anchor when there is insufficient space below the viewport
-
-### v1.34.0
-- Long-press context menu on the power station tile: toggle AC output and USB output switches directly from the dashboard
-- ON/OFF indicator badges in the power station menu
 
 ## License
 

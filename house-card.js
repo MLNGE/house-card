@@ -13,12 +13,12 @@
  * * FEAT: Long-press window lights for bubble card popup with brightness & timer controls.
  * * FEAT: Quick 15, 30, and 45 minute countdown presets for switches.
  * * FEAT: Aurora borealis animation triggered by NOAA aurora visibility sensor.
- * * FEAT: FlightRadar24 aircraft show labels on hover and flight details on click.
+ * * FEAT: FlightRadar24 aircraft show flight details and tracking link on click.
  * * FIX: Moon phase now renders actual illumination percentage.
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.6
+ * @version 1.43.7
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -531,6 +531,14 @@ class HouseCard extends HTMLElement {
             const altitude = Number(flight.altitude);
             const rawId = flight.id ?? flight.callsign ?? flight.aircraft_registration ?? index;
             const id = String(rawId);
+            const callsign = typeof flight.callsign === 'string' ? flight.callsign.trim() : '';
+            const flightNumber = typeof flight.flight_number === 'string' ? flight.flight_number.trim() : '';
+            const originCode = typeof flight.airport_origin_code_iata === 'string'
+              ? flight.airport_origin_code_iata.trim().toUpperCase()
+              : '';
+            const destinationCode = typeof flight.airport_destination_code_iata === 'string'
+              ? flight.airport_destination_code_iata.trim().toUpperCase()
+              : '';
             const pathSeed = Array.from(id).reduce(
               (seed, character) => (seed * 31 + character.charCodeAt(0)) >>> 0,
               0
@@ -546,7 +554,21 @@ class HouseCard extends HTMLElement {
                 controlY: 0.035 + ((pathSeed >>> 3) & 7) / 7 * 0.025,
                 endY: 0.035 + ((pathSeed >>> 6) & 7) / 7 * 0.02
               },
-              callsign: typeof flight.callsign === 'string' ? flight.callsign.trim() : '',
+              callsign,
+              flightNumber,
+              origin: originCode || (typeof flight.airport_origin_city === 'string'
+                ? flight.airport_origin_city.trim()
+                : ''),
+              destination: destinationCode || (typeof flight.airport_destination_city === 'string'
+                ? flight.airport_destination_city.trim()
+                : ''),
+              trackingUrl: (callsign || flightNumber)
+                ? `https://www.flightradar24.com/${encodeURIComponent(callsign || flightNumber)}${
+                    flight.id === null || flight.id === undefined || String(flight.id).trim() === ''
+                      ? ''
+                      : `/${encodeURIComponent(String(flight.id).trim())}`
+                  }`
+                : '',
               altitude: flight.altitude !== null && flight.altitude !== undefined && Number.isFinite(altitude) && altitude >= 0
                 ? altitude
                 : null
@@ -562,6 +584,10 @@ class HouseCard extends HTMLElement {
           flight.longitude,
           flight.direction,
           flight.callsign,
+          flight.flightNumber,
+          flight.origin,
+          flight.destination,
+          flight.trackingUrl,
           flight.altitude
         ])
       });
@@ -677,17 +703,6 @@ class HouseCard extends HTMLElement {
             <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5L21 16z"></path>
           </svg>
         </button>
-        <div class="aircraft-info" role="status" aria-live="polite" hidden>
-          <strong class="aircraft-info__title"></strong>
-          <div class="aircraft-info__row">
-            <span>Altitude</span>
-            <b class="aircraft-info__altitude"></b>
-          </div>
-          <div class="aircraft-info__row">
-            <span>Direction</span>
-            <b class="aircraft-info__direction"></b>
-          </div>
-        </div>
       `;
       return target;
     }
@@ -720,52 +735,97 @@ class HouseCard extends HTMLElement {
           'aircraft-target--right',
           alignRight
         );
-        const infoSpace = alignLeft ? width - plane.x - 8 : alignRight ? plane.x - 8 : 180;
-        target.style.setProperty('--aircraft-info-width', `${Math.max(0, Math.min(180, infoSpace))}px`);
-
         const button = target.querySelector('.aircraft-target__button');
-        const callsign = flight.callsign || 'Aircraft';
         const altitude = flight.altitude === null
           ? 'Not available'
           : `${Math.round(flight.altitude).toLocaleString()} ft`;
-        const direction = plane.direction === 'east' ? 'Eastbound' : 'Westbound';
-        const infoKey = `${callsign}|${altitude}|${direction}`;
+        const direction = plane.direction === 'east'
+          ? 'Eastbound'
+          : plane.direction === 'west'
+            ? 'Westbound'
+            : 'Not available';
+        const callsign = flight.callsign || flight.flightNumber || 'Aircraft';
+        const route = flight.origin && flight.destination
+          ? `${flight.origin} to ${flight.destination}`
+          : 'Route unavailable';
+        const infoKey = `${callsign}|${route}|${altitude}|${direction}|${flight.trackingUrl}`;
         if (target.dataset.infoKey !== infoKey) {
           target.dataset.infoKey = infoKey;
-          button.dataset.label = callsign;
           button.dataset.aircraftId = flight.id;
           button.setAttribute(
             'aria-label',
-            `${callsign}, altitude ${altitude}, ${direction}. Show flight details.`
+            `${callsign}, ${route}, altitude ${altitude}, ${direction}. Show flight details.`
           );
-          target.querySelector('.aircraft-info__title').textContent = callsign;
-          target.querySelector('.aircraft-info__altitude').textContent = altitude;
-          target.querySelector('.aircraft-info__direction').textContent = direction;
         }
 
         const selected = this._selectedAircraftId === flight.id;
         button.setAttribute('aria-expanded', String(selected));
-        target.querySelector('.aircraft-info').hidden = !selected;
         target.classList.toggle('aircraft-target--selected', selected);
         button.style.setProperty('--aircraft-rotation', plane.direction === 'east' ? '90deg' : '-90deg');
+        if (selected) this._updateAircraftDialog(flight, plane.direction);
       });
 
       this._aircraftTargets.forEach((target, id) => {
         if (activeIds.has(id)) return;
         target.remove();
         this._aircraftTargets.delete(id);
-        if (this._selectedAircraftId === id) this._selectedAircraftId = null;
+        if (this._selectedAircraftId === id) {
+          this._selectedAircraftId = null;
+          this._aircraftDialogLayer.hidden = true;
+        }
       });
     }
 
     _setSelectedAircraft(id) {
+      const previousId = this._selectedAircraftId;
       this._selectedAircraftId = id;
       this._aircraftTargets.forEach((target, targetId) => {
         const selected = targetId === id;
         target.querySelector('.aircraft-target__button').setAttribute('aria-expanded', String(selected));
-        target.querySelector('.aircraft-info').hidden = !selected;
         target.classList.toggle('aircraft-target--selected', selected);
       });
+      this._aircraftDialogLayer.hidden = id === null;
+      if (id !== null) {
+        const flight = this._aircraftFlights.find((item) => item.id === id);
+        if (flight) this._updateAircraftDialog(flight, flight.direction);
+        this._aircraftDialogLayer.querySelector('.aircraft-dialog__close').focus();
+      } else if (previousId !== null) {
+        this._aircraftTargets.get(previousId)?.querySelector('.aircraft-target__button').focus();
+      }
+    }
+
+    _updateAircraftDialog(flight, direction) {
+      const callsign = flight.callsign || flight.flightNumber || 'Aircraft';
+      const route = flight.origin && flight.destination
+        ? `${flight.origin} → ${flight.destination}`
+        : 'Route unavailable';
+      const altitude = flight.altitude === null
+        ? 'Not available'
+        : `${Math.round(flight.altitude).toLocaleString()} ft`;
+      const heading = direction === 'east'
+        ? 'Eastbound'
+        : direction === 'west'
+          ? 'Westbound'
+          : 'Not available';
+      const dialog = this._aircraftDialogLayer.querySelector('.aircraft-dialog');
+      const infoKey = `${callsign}|${flight.origin}|${flight.destination}|${altitude}|${heading}|${flight.trackingUrl}`;
+      if (dialog.dataset.infoKey === infoKey) return;
+
+      dialog.dataset.infoKey = infoKey;
+      dialog.querySelector('.aircraft-dialog__callsign').textContent = flight.callsign
+        ? `Callsign: ${callsign}`
+        : `Flight: ${callsign}`;
+      dialog.querySelector('.aircraft-dialog__origin').textContent = flight.origin || 'Route unavailable';
+      dialog.querySelector('.aircraft-dialog__destination').textContent = flight.origin && flight.destination
+        ? flight.destination
+        : '';
+      dialog.querySelector('.aircraft-dialog__route-arrow').hidden = !(flight.origin && flight.destination);
+      dialog.querySelector('.aircraft-dialog__altitude').textContent = altitude;
+      dialog.querySelector('.aircraft-dialog__direction').textContent = heading;
+      const trackingLink = dialog.querySelector('.aircraft-dialog__link');
+      trackingLink.hidden = !flight.trackingUrl;
+      if (flight.trackingUrl) trackingLink.href = flight.trackingUrl;
+      else trackingLink.removeAttribute('href');
     }
 
     // ───────────────────────────────────────────────────────────────────────────
@@ -3181,96 +3241,130 @@ class HouseCard extends HTMLElement {
               transform: rotate(var(--aircraft-rotation, 90deg));
               transition: transform 180ms ease-out;
           }
-          .aircraft-target__button::after {
+          .aircraft-dialog-layer {
               position: absolute;
-              top: calc(100% + 4px);
-              left: 50%;
-              z-index: 2;
-              padding: 3px 7px;
-              border: 1px solid rgba(125, 211, 252, 0.55);
-              border-radius: 8px;
-              background: rgba(8, 24, 39, 0.96);
-              box-shadow: 0 2px 7px rgba(0, 0, 0, 0.38);
-              color: #f0f9ff;
-              content: attr(data-label);
-              font: 600 0.68rem/1.2 sans-serif;
-              white-space: nowrap;
-              opacity: 0;
-              visibility: hidden;
-              pointer-events: none;
-              transform: translateX(-50%);
-              transition: opacity 140ms ease-out, visibility 140ms ease-out;
-          }
-          .aircraft-target__button:hover::after,
-          .aircraft-target__button:focus-visible::after {
-              opacity: 1;
-              visibility: visible;
-          }
-          .aircraft-target--left .aircraft-target__button::after {
-              left: 50%;
-              transform: none;
-          }
-          .aircraft-target--right .aircraft-target__button::after {
-              right: 50%;
-              left: auto;
-              transform: none;
-          }
-          .aircraft-info {
-              position: absolute;
-              top: calc(100% + 8px);
-              left: 50%;
-              z-index: 3;
+              inset: 0;
+              z-index: 20;
               display: grid;
-              gap: 5px;
-              width: max-content;
-              max-width: var(--aircraft-info-width, 180px);
-              padding: 8px 10px;
-              border: 1px solid rgba(125, 211, 252, 0.62);
-              border-radius: 12px;
-              background: rgba(8, 24, 39, 0.97);
-              box-shadow: 0 3px 12px rgba(0, 0, 0, 0.48);
-              color: #f0f9ff;
-              font: 500 0.68rem/1.3 sans-serif;
+              place-items: center;
+              box-sizing: border-box;
+              padding: 12px;
               pointer-events: none;
-              transform: translateX(-50%);
           }
-          .aircraft-info[hidden] {
+          .aircraft-dialog-layer[hidden] {
               display: none;
           }
-          .aircraft-info__title {
-              overflow: hidden;
-              color: #bae6fd;
-              font-size: 0.76rem;
-              font-weight: 700;
-              text-overflow: ellipsis;
-              white-space: nowrap;
+          .aircraft-dialog {
+              display: grid;
+              gap: 12px;
+              box-sizing: border-box;
+              width: min(340px, 100%);
+              max-height: 100%;
+              overflow: auto;
+              padding: 14px;
+              border: 1px solid rgba(125, 211, 252, 0.62);
+              border-radius: 14px;
+              background: rgba(8, 24, 39, 0.98);
+              box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+              color: #f0f9ff;
+              font: 500 0.78rem/1.4 sans-serif;
+              pointer-events: auto;
           }
-          .aircraft-info__row {
+          .aircraft-dialog__header {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 12px;
+          }
+          .aircraft-dialog__callsign {
+              min-width: 0;
+              overflow-wrap: anywhere;
+              color: #bae6fd;
+              font-size: 0.95rem;
+              font-weight: 700;
+          }
+          .aircraft-dialog__close {
+              display: grid;
+              flex: 0 0 32px;
+              place-items: center;
+              width: 32px;
+              height: 32px;
+              padding: 0;
+              border: 1px solid rgba(224, 242, 254, 0.28);
+              border-radius: 8px;
+              background: rgba(224, 242, 254, 0.08);
+              color: #e0f2fe;
+              cursor: pointer;
+          }
+          .aircraft-dialog__close:hover {
+              background: rgba(224, 242, 254, 0.16);
+          }
+          .aircraft-dialog__close:focus-visible,
+          .aircraft-dialog__link:focus-visible {
+              outline: 2px solid #7dd3fc;
+              outline-offset: 3px;
+          }
+          .aircraft-dialog__close svg {
+              width: 16px;
+              height: 16px;
+              fill: currentColor;
+          }
+          .aircraft-dialog__route-line {
+              display: flex;
+              align-items: center;
+              gap: 9px;
+              min-width: 0;
+              color: #ffffff;
+              font-size: 1.05rem;
+              font-weight: 700;
+          }
+          .aircraft-dialog__route-line svg {
+              flex: 0 0 18px;
+              width: 18px;
+              height: 18px;
+              fill: #7dd3fc;
+          }
+          .aircraft-dialog__route-arrow[hidden] {
+              display: none;
+          }
+          .aircraft-dialog__origin,
+          .aircraft-dialog__destination {
+              overflow-wrap: anywhere;
+          }
+          .aircraft-dialog__row {
               display: flex;
               justify-content: space-between;
               gap: 12px;
           }
-          .aircraft-info__row span {
+          .aircraft-dialog__row span {
               color: rgba(224, 242, 254, 0.78);
           }
-          .aircraft-info__row b {
+          .aircraft-dialog__row b {
               color: #ffffff;
               font-variant-numeric: tabular-nums;
               font-weight: 650;
           }
-          .aircraft-target--left .aircraft-info {
-              left: 50%;
-              transform: none;
+          .aircraft-dialog__link {
+              display: inline-flex;
+              align-items: center;
+              gap: 6px;
+              width: fit-content;
+              color: #bae6fd;
+              font-weight: 650;
+              text-decoration: underline;
+              text-underline-offset: 3px;
           }
-          .aircraft-target--right .aircraft-info {
-              right: 50%;
-              left: auto;
-              transform: none;
+          .aircraft-dialog__link[hidden] {
+              display: none;
+          }
+          .aircraft-dialog__link svg {
+              width: 14px;
+              height: 14px;
+              fill: currentColor;
           }
           @media (prefers-reduced-motion: reduce) {
               .aircraft-target__button,
-              .aircraft-target__button svg,
-              .aircraft-target__button::after {
+              .aircraft-target__button svg {
                   transition: none;
               }
           }
@@ -3604,6 +3698,39 @@ class HouseCard extends HTMLElement {
           <div class="dim-layer"></div>
           <div class="window-lights-layer"></div>
           <div id="aircraftInteractionLayer" class="aircraft-interaction-layer"></div>
+          <div id="aircraftDialogLayer" class="aircraft-dialog-layer" hidden>
+            <section class="aircraft-dialog" role="dialog" aria-modal="false" aria-label="Flight details" tabindex="-1">
+              <div class="aircraft-dialog__header">
+                <strong class="aircraft-dialog__callsign"></strong>
+                <button type="button" class="aircraft-dialog__close" aria-label="Close flight details">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z"></path>
+                  </svg>
+                </button>
+              </div>
+              <div class="aircraft-dialog__route-line" role="group" aria-label="Flight route">
+                <span class="aircraft-dialog__origin"></span>
+                <svg class="aircraft-dialog__route-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M4 11h12.17l-5.59-5.59L12 4l8 8-8 8-1.41-1.41L16.17 13H4z"></path>
+                </svg>
+                <span class="aircraft-dialog__destination"></span>
+              </div>
+              <div class="aircraft-dialog__row">
+                <span>Altitude</span>
+                <b class="aircraft-dialog__altitude"></b>
+              </div>
+              <div class="aircraft-dialog__row">
+                <span>Direction</span>
+                <b class="aircraft-dialog__direction"></b>
+              </div>
+              <a class="aircraft-dialog__link" target="_blank" rel="noopener noreferrer" hidden>
+                Check flight on Flightradar24
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14zm5 16V12h2v9H3V3h9v2H5v14z"></path>
+                </svg>
+              </a>
+            </section>
+          </div>
           <div class="power-stations-layer"></div>
           <div class="thermostat-badges-layer"></div>
           <div class="ambient-layer">
@@ -3620,8 +3747,17 @@ class HouseCard extends HTMLElement {
       this._aircraftCanvas = this.shadowRoot.getElementById('aircraftCanvas');
       this._aircraftCtx = this._aircraftCanvas.getContext('2d');
       this._aircraftLayer = this.shadowRoot.getElementById('aircraftInteractionLayer');
+      this._aircraftDialogLayer = this.shadowRoot.getElementById('aircraftDialogLayer');
       this._aircraftTargets = new Map();
       this._selectedAircraftId = null;
+      this._aircraftDialogLayer.querySelector('.aircraft-dialog__close').addEventListener('click', () => {
+        this._setSelectedAircraft(null);
+      });
+      this._aircraftDialogLayer.querySelector('.aircraft-dialog').addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        this._setSelectedAircraft(null);
+      });
       this._aircraftLayer.addEventListener('click', (event) => {
         const button = event.target.closest('.aircraft-target__button');
         if (!button) return;
@@ -3635,7 +3771,10 @@ class HouseCard extends HTMLElement {
         target?.querySelector('.aircraft-target__button').focus();
       });
       this.shadowRoot.querySelector('.card').addEventListener('click', (event) => {
-        if (event.target.closest('.aircraft-target__button')) return;
+        if (
+          event.target.closest('.aircraft-target__button') ||
+          event.target.closest('.aircraft-dialog')
+        ) return;
         if (this._selectedAircraftId !== null) this._setSelectedAircraft(null);
       });
       this._canvas = this.shadowRoot.getElementById('weatherCanvas');
