@@ -18,16 +18,12 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.11
+ * @version 1.43.12
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// CONSTANTS & TRANSLATIONS
+// CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════════
-
-const TRANSLATIONS = {
-    en: { loading: "Loading...", home_median: "Home" }
-};
 
 const DEFAULT_IMAGE_PATH = "/local/house-card-images/";
 const LEGACY_IMAGE_PATH = "/local/community/house-card/images/";
@@ -135,7 +131,6 @@ class HouseCard extends HTMLElement {
 
     static getStubConfig() {
       return {
-        language: "en",
         scale: 1.0,
         background_zoom: 1.0,
         image_x_offset: 0,
@@ -215,7 +210,6 @@ class HouseCard extends HTMLElement {
                 normalizedConfig.image_path = normalizedConfig.image;
             }
             this._config = normalizedConfig;
-            this._lang = incomingConfig.language || 'en';
             this._decorationsRendered = false; // Reset so decorations re-render on config change
             this._lastPowerStationData = null;
             this._lastPowerStationPos = null;
@@ -228,12 +222,6 @@ class HouseCard extends HTMLElement {
     set hass(hass) {
       this._hass = hass;
       this._updateData();
-    }
-
-    _t(key, repl = {}) {
-        let txt = TRANSLATIONS[this._lang]?.[key] || TRANSLATIONS['en'][key] || key;
-        Object.keys(repl).forEach(k => { txt = txt.replace(`{${k}}`, repl[k]); });
-        return txt;
     }
   
     connectedCallback() {
@@ -4494,7 +4482,6 @@ customElements.define('house-countdown-presets', HouseCountdownPresets);
 
 const EDITOR_SCHEMA = [
     { name: "title", selector: { text: {} } },
-    { name: "language", selector: { select: { options: ["en", "de", "fr", "nl", "es"] } } },
     { name: "image_path", default: DEFAULT_IMAGE_PATH, selector: { text: {} } },
     {
         type: "grid",
@@ -4553,7 +4540,6 @@ const EDITOR_SCHEMA = [
 
 const EDITOR_LABELS = {
     title: "Title (Optional)",
-    language: "Language",
     image_path: "Background Image Path",
     scale: "Badge Scale",
     background_zoom: "Background Zoom",
@@ -4591,7 +4577,7 @@ const EDITOR_GROUPS = [
         title: "Appearance",
         description: "Choose the background and tune the card's scale and positioning.",
         expanded: true,
-        fields: ["title", "language", "image_path", "scale", "background_zoom", "badge_opacity", "image_x_offset", "image_y_offset"]
+        fields: ["title", "image_path", "scale", "background_zoom", "badge_opacity", "image_x_offset", "image_y_offset"]
     },
     {
         title: "Weather & Integrations",

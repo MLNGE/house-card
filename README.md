@@ -97,7 +97,6 @@ The visual editor groups settings into collapsible sections for appearance, weat
 ```yaml
 type: custom:house-card
 title: "My Residence"  # Optional title (visual only)
-language: "en"
 
 # --- Global Visual Adjustments ---
 scale: 1.0            # Scale factor for badges (0.8 = smaller, 1.2 = larger)
@@ -335,6 +334,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.43.12
+- Remove the non-functional `language` setting from the card config, visual editor, and documentation
 
 ### v1.43.11
 - Remove the dotted contrail trail drawn behind live aircraft markers
