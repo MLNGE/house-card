@@ -336,6 +336,9 @@ Examples:
 
 ## Changelog
 
+### v1.43.6
+- Use a flame for heat and a power-off icon for off thermostat modes; keep auto labeled
+
 ### v1.43.5
 - Reduce the thermostat badge width while keeping current and set temperatures clear
 

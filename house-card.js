@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.5
+ * @version 1.43.6
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1041,7 +1041,14 @@ class HouseCard extends HTMLElement {
 
         const modeElement = document.createElement('span');
         modeElement.className = 'thermostat-badge__mode';
-        modeElement.textContent = modeLabel;
+        if (mode === 'heat' || mode === 'off') {
+            const modeIcon = document.createElement('ha-icon');
+            modeIcon.setAttribute('icon', mode === 'heat' ? 'mdi:fire' : 'mdi:power-off');
+            modeIcon.setAttribute('aria-hidden', 'true');
+            modeElement.append(modeIcon);
+        } else {
+            modeElement.textContent = modeLabel;
+        }
 
         details.append(current, target, modeElement);
         content.append(name, details);
@@ -3384,6 +3391,10 @@ class HouseCard extends HTMLElement {
               font-size: 0.52rem;
               font-weight: 700;
               text-transform: uppercase;
+          }
+          .thermostat-badge__mode ha-icon {
+              --mdc-icon-size: 13px;
+              display: block;
           }
           @media (prefers-reduced-motion: reduce) {
               .thermostat-badge { transition: none; }
