@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.3
+ * @version 2.0.4
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -91,12 +91,16 @@ class HouseCard extends HTMLElement {
       this._idleTimer = null;
       this._lastFrameAt = 0;
       this._lastDrawAt = 0;
+      this._lastLeafDrawAt = 0;
+      this._particlesDrawn = false;
       this._animationFps = 30;
       this._frameInterval = 1000 / 30;
       this._lastAircraftDomAt = 0;
       this._lastAircraftEntity = undefined;
       this._canvas = null;
       this._ctx = null;
+      this._particleCanvas = null;
+      this._particleCtx = null;
       this._canvasWidth = 0;
       this._canvasHeight = 0;
       this._canvasDpr = 0;
@@ -424,6 +428,7 @@ class HouseCard extends HTMLElement {
       }
       this._lastFrameAt = 0;
       this._lastDrawAt = 0;
+      this._lastLeafDrawAt = 0;
     }
 
     _restartAnimation() {
@@ -3949,6 +3954,7 @@ class HouseCard extends HTMLElement {
               <div class="ambient-light blob-3"></div>
           </div>
           <canvas id="weatherCanvas"></canvas>
+          <canvas id="particleCanvas" class="particle-canvas"></canvas>
           <div class="decorations-layer"></div>
           <div class="nav-links-layer"></div>
           <div class="badges-layer"></div>
@@ -3987,6 +3993,8 @@ class HouseCard extends HTMLElement {
       });
       this._canvas = this.shadowRoot.getElementById('weatherCanvas');
       this._ctx = this._canvas.getContext('2d');
+      this._particleCanvas = this.shadowRoot.getElementById('particleCanvas');
+      this._particleCtx = this._particleCanvas.getContext('2d');
       // Assume visible on initial render (IntersectionObserver will update this)
       this._isVisible = true;
       setTimeout(() => this._resizeCanvas(), 100);
@@ -4009,6 +4017,11 @@ class HouseCard extends HTMLElement {
       this._canvas.width = Math.round(width * dpr);
       this._canvas.height = Math.round(height * dpr);
       this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (this._particleCanvas && this._particleCtx) {
+        this._particleCanvas.width = Math.round(width * dpr);
+        this._particleCanvas.height = Math.round(height * dpr);
+        this._particleCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
       if (this._stars.length) this._initStars();
     }
 
@@ -4080,12 +4093,7 @@ class HouseCard extends HTMLElement {
       let interval = 1000 / 12;
       if (RAIN_STATES.has(env.wState) || SNOW_STATES.has(env.wState) || LIGHTNING_STATES.has(env.wState)) {
         interval = 1000 / 30;
-      } else if (
-        (env.isNight && env.auroraActive && (this._config.aurora_intensity ?? 1) > 0) ||
-        (this._config.seasonal_particles !== false
-          && (this._config.seasonal_particle_density ?? 10) > 0
-          && ['autumn', 'fall', 'spring'].includes(env.season))
-      ) {
+      } else if (env.isNight && env.auroraActive && (this._config.aurora_intensity ?? 1) > 0) {
         interval = 1000 / 24;
       } else if (CLOUD_STATES.has(env.wState) || env.coverage > 20) {
         interval = 1000 / 20;
@@ -4121,15 +4129,6 @@ class HouseCard extends HTMLElement {
       if (document.visibilityState === 'hidden') return;
 
       const now = Date.now();
-      if (this._lastDrawAt && now - this._lastDrawAt < this._frameInterval - 1) {
-        this._scheduleNextFrame(false);
-        return;
-      }
-      this._lastDrawAt = now;
-      const dtMs = this._lastFrameAt ? Math.min(100, Math.max(0, now - this._lastFrameAt)) : 1000 / 60;
-      this._lastFrameAt = now;
-      const dt = dtMs / (1000 / 60);
-
       if (this._canvasDpr !== (window.devicePixelRatio || 1)) this._resizeCanvas();
       if (this._canvasWidth <= 0 || this._canvasHeight <= 0) {
         this._resizeCanvas();
@@ -4142,63 +4141,100 @@ class HouseCard extends HTMLElement {
       this._updateEnvironment(now);
       const env = this._env;
       const reduced = this._reduceMotion;
+      const leavesActive = !reduced
+        && this._config.seasonal_particles !== false
+        && (this._config.seasonal_particle_density ?? 10) > 0
+        && ['autumn', 'fall', 'spring'].includes(env.season);
+      const baseDue = !this._lastDrawAt || now - this._lastDrawAt >= this._frameInterval - 1;
 
-      this._ctx.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
-
-      // Update sky gradient layer (CSS-based, behind bg-image)
-      this._updateSkyGradient(env.sunElevation);
-
-      if (env.isNight) this._drawStars(env.coverage, now);
-      if (env.isNight) this._drawMoon(env.coverage, dt, true);
-      else this._drawSun(env.coverage, dt, true);
-
-      if (!RAIN_STATES.has(env.wState) && this._rainParticles.length) {
-        this._rainParticles.length = 0;
-        this._rainAccumulator = 0;
-      }
-      if (!SNOW_STATES.has(env.wState) && this._snowParticles.length) {
-        this._snowParticles.length = 0;
-        this._snowAccumulator = 0;
+      if (!leavesActive && !baseDue) {
+        this._scheduleNextFrame(false);
+        return;
       }
 
-      if (!reduced) {
-        if (env.isNight) this._drawAurora(now);
-        if (env.isNight && this._config.shooting_stars !== false) this._handleShootingStars(env.coverage, dt);
-        if (this._config.seasonal_particles !== false) this._drawSeasonalParticles(env.windDirX, env.moveSpeed, dt);
-
-        const cloudsEnabled = CLOUD_STATES.has(env.wState) || env.coverage > 20;
-        const cloudDensityTarget = cloudsEnabled ? 1 + env.coverage / 100 : 0;
-        const cloudyState = RAIN_STATES.has(env.wState) || SNOW_STATES.has(env.wState)
-          || FOG_STATES.has(env.wState) || env.wState === 'exceptional';
-        const cloudTint = (env.isNight ? 0.72 : 1) * (cloudyState ? 0.85 : 1);
-        const fogIntensity = FOG_STATES.has(env.wState)
-          ? Math.max(0.5, env.coverage / 100)
-          : (env.isNight && ['rainy', 'cloudy'].includes(env.wState))
-            ? Math.max(0.3, env.coverage / 100)
-            : 0;
-
-        this._drawFog(env.moveSpeed, env.windDirX, fogIntensity, dt);
-        this._drawClouds(env.windDirX, env.cloudSpeed, cloudDensityTarget, cloudTint, dt);
-
-        if (RAIN_STATES.has(env.wState)) {
-          const stateFactor = (env.wState === 'pouring' || env.wState === 'hail') ? 2 : 1;
-          const rainIntensity = stateFactor * ((this._config.rain_intensity ?? 10) / 10);
-          this._drawRain(rainIntensity, env.windDirX, env.moveSpeed, dt);
-        } else if (SNOW_STATES.has(env.wState)) {
-          this._drawSnow(env.windDirX, env.moveSpeed, dt);
+      // Leaves get their own canvas so they can animate at display refresh rate
+      // while the much heavier sky scene stays on the throttled frame budget.
+      if (leavesActive) {
+        const leafDtMs = this._lastLeafDrawAt
+          ? Math.min(100, Math.max(0, now - this._lastLeafDrawAt))
+          : 1000 / 60;
+        this._lastLeafDrawAt = now;
+        if (this._particleCtx) {
+          this._particleCtx.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
+          this._drawSeasonalParticles(env.windDirX, env.moveSpeed, leafDtMs / (1000 / 60));
+          this._particlesDrawn = true;
         }
-        if (LIGHTNING_STATES.has(env.wState)) this._handleLightning(dt);
+      } else if (this._particlesDrawn) {
+        this._particleCtx?.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
+        this._seasonalParticles.length = 0;
+        this._seasonalAccumulator = 0;
+        this._particlesDrawn = false;
+        this._lastLeafDrawAt = 0;
       }
 
-      if (this._flashOpacity > 0) {
-          this._ctx.fillStyle = `rgba(255, 255, 255, ${this._flashOpacity})`;
-          this._ctx.fillRect(0, 0, this._canvasWidth, this._canvasHeight);
-          this._flashOpacity = Math.max(0, this._flashOpacity - 0.05 * dt);
+      if (baseDue) {
+        const dtMs = this._lastFrameAt ? Math.min(100, Math.max(0, now - this._lastFrameAt)) : 1000 / 60;
+        this._lastFrameAt = now;
+        this._lastDrawAt = now;
+        const dt = dtMs / (1000 / 60);
+
+        this._ctx.clearRect(0, 0, this._canvasWidth, this._canvasHeight);
+
+        // Update sky gradient layer (CSS-based, behind bg-image)
+        this._updateSkyGradient(env.sunElevation);
+
+        if (env.isNight) this._drawStars(env.coverage, now);
+        if (env.isNight) this._drawMoon(env.coverage, dt, true);
+        else this._drawSun(env.coverage, dt, true);
+
+        if (!RAIN_STATES.has(env.wState) && this._rainParticles.length) {
+          this._rainParticles.length = 0;
+          this._rainAccumulator = 0;
+        }
+        if (!SNOW_STATES.has(env.wState) && this._snowParticles.length) {
+          this._snowParticles.length = 0;
+          this._snowAccumulator = 0;
+        }
+
+        if (!reduced) {
+          if (env.isNight) this._drawAurora(now);
+          if (env.isNight && this._config.shooting_stars !== false) this._handleShootingStars(env.coverage, dt);
+
+          const cloudsEnabled = CLOUD_STATES.has(env.wState) || env.coverage > 20;
+          const cloudDensityTarget = cloudsEnabled ? 1 + env.coverage / 100 : 0;
+          const cloudyState = RAIN_STATES.has(env.wState) || SNOW_STATES.has(env.wState)
+            || FOG_STATES.has(env.wState) || env.wState === 'exceptional';
+          const cloudTint = (env.isNight ? 0.72 : 1) * (cloudyState ? 0.85 : 1);
+          const fogIntensity = FOG_STATES.has(env.wState)
+            ? Math.max(0.5, env.coverage / 100)
+            : (env.isNight && ['rainy', 'cloudy'].includes(env.wState))
+              ? Math.max(0.3, env.coverage / 100)
+              : 0;
+
+          this._drawFog(env.moveSpeed, env.windDirX, fogIntensity, dt);
+          this._drawClouds(env.windDirX, env.cloudSpeed, cloudDensityTarget, cloudTint, dt);
+
+          if (RAIN_STATES.has(env.wState)) {
+            const stateFactor = (env.wState === 'pouring' || env.wState === 'hail') ? 2 : 1;
+            const rainIntensity = stateFactor * ((this._config.rain_intensity ?? 10) / 10);
+            this._drawRain(rainIntensity, env.windDirX, env.moveSpeed, dt);
+          } else if (SNOW_STATES.has(env.wState)) {
+            this._drawSnow(env.windDirX, env.moveSpeed, dt);
+          }
+          if (LIGHTNING_STATES.has(env.wState)) this._handleLightning(dt);
+        }
+
+        if (this._flashOpacity > 0) {
+            this._ctx.fillStyle = `rgba(255, 255, 255, ${this._flashOpacity})`;
+            this._ctx.fillRect(0, 0, this._canvasWidth, this._canvasHeight);
+            this._flashOpacity = Math.max(0, this._flashOpacity - 0.05 * dt);
+        }
+
+        this._frameInterval = this._sceneFrameInterval(env);
       }
 
       this._drawAircraft(now);
-      this._frameInterval = this._sceneFrameInterval(env);
-      this._scheduleNextFrame(reduced || !this._isSceneBusy(env));
+      this._scheduleNextFrame(reduced || (!leavesActive && !this._isSceneBusy(env)));
     }
 
     _drawStars(coverage, timestamp) {
@@ -4629,9 +4665,10 @@ class HouseCard extends HTMLElement {
     }
     
     _drawSeasonalParticle(p, season) {
-        this._ctx.save();
-        this._ctx.translate(p.x, p.y);
-        this._ctx.rotate(p.rotation);
+        const ctx = this._particleCtx || this._ctx;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rotation);
         
         if (p.type === 'leaf') {
             this._drawLeaf(p);
@@ -4639,65 +4676,67 @@ class HouseCard extends HTMLElement {
             this._drawPetal(p);
         }
         
-        this._ctx.restore();
+        ctx.restore();
     }
     
     _drawLeaf(p) {
+        const ctx = this._particleCtx || this._ctx;
         const size = p.size;
-        this._ctx.fillStyle = p.color.fill;
-        this._ctx.strokeStyle = p.color.stroke;
-        this._ctx.lineWidth = 0.5;
+        ctx.fillStyle = p.color.fill;
+        ctx.strokeStyle = p.color.stroke;
+        ctx.lineWidth = 0.5;
         
-        this._ctx.beginPath();
+        ctx.beginPath();
         
         if (p.leafShape === 0) {
             // Maple-like leaf (simplified)
-            this._ctx.moveTo(0, -size);
-            this._ctx.quadraticCurveTo(size * 0.5, -size * 0.5, size, -size * 0.3);
-            this._ctx.quadraticCurveTo(size * 0.6, 0, size * 0.8, size * 0.5);
-            this._ctx.quadraticCurveTo(size * 0.3, size * 0.3, 0, size);
-            this._ctx.quadraticCurveTo(-size * 0.3, size * 0.3, -size * 0.8, size * 0.5);
-            this._ctx.quadraticCurveTo(-size * 0.6, 0, -size, -size * 0.3);
-            this._ctx.quadraticCurveTo(-size * 0.5, -size * 0.5, 0, -size);
+            ctx.moveTo(0, -size);
+            ctx.quadraticCurveTo(size * 0.5, -size * 0.5, size, -size * 0.3);
+            ctx.quadraticCurveTo(size * 0.6, 0, size * 0.8, size * 0.5);
+            ctx.quadraticCurveTo(size * 0.3, size * 0.3, 0, size);
+            ctx.quadraticCurveTo(-size * 0.3, size * 0.3, -size * 0.8, size * 0.5);
+            ctx.quadraticCurveTo(-size * 0.6, 0, -size, -size * 0.3);
+            ctx.quadraticCurveTo(-size * 0.5, -size * 0.5, 0, -size);
         } else if (p.leafShape === 1) {
             // Oak-like leaf (rounded lobes)
-            this._ctx.moveTo(0, -size);
-            this._ctx.bezierCurveTo(size * 0.8, -size * 0.6, size * 0.6, size * 0.2, size * 0.3, size);
-            this._ctx.lineTo(0, size * 0.7);
-            this._ctx.lineTo(-size * 0.3, size);
-            this._ctx.bezierCurveTo(-size * 0.6, size * 0.2, -size * 0.8, -size * 0.6, 0, -size);
+            ctx.moveTo(0, -size);
+            ctx.bezierCurveTo(size * 0.8, -size * 0.6, size * 0.6, size * 0.2, size * 0.3, size);
+            ctx.lineTo(0, size * 0.7);
+            ctx.lineTo(-size * 0.3, size);
+            ctx.bezierCurveTo(-size * 0.6, size * 0.2, -size * 0.8, -size * 0.6, 0, -size);
         } else {
             // Simple oval leaf
-            this._ctx.ellipse(0, 0, size * 0.5, size, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 0, size * 0.5, size, 0, 0, Math.PI * 2);
         }
         
-        this._ctx.closePath();
-        this._ctx.fill();
-        this._ctx.stroke();
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
         
         // Draw vein
-        this._ctx.beginPath();
-        this._ctx.moveTo(0, -size * 0.8);
-        this._ctx.lineTo(0, size * 0.8);
-        this._ctx.strokeStyle = p.color.stroke;
-        this._ctx.lineWidth = 0.3;
-        this._ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, -size * 0.8);
+        ctx.lineTo(0, size * 0.8);
+        ctx.strokeStyle = p.color.stroke;
+        ctx.lineWidth = 0.3;
+        ctx.stroke();
     }
     
     _drawPetal(p) {
+        const ctx = this._particleCtx || this._ctx;
         const size = p.size;
-        this._ctx.fillStyle = p.color.fill;
-        this._ctx.strokeStyle = p.color.stroke;
-        this._ctx.lineWidth = 0.5;
+        ctx.fillStyle = p.color.fill;
+        ctx.strokeStyle = p.color.stroke;
+        ctx.lineWidth = 0.5;
         
         // Draw petal shape (teardrop/oval)
-        this._ctx.beginPath();
-        this._ctx.moveTo(0, -size);
-        this._ctx.bezierCurveTo(size * 0.8, -size * 0.5, size * 0.8, size * 0.5, 0, size);
-        this._ctx.bezierCurveTo(-size * 0.8, size * 0.5, -size * 0.8, -size * 0.5, 0, -size);
-        this._ctx.closePath();
-        this._ctx.fill();
-        this._ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, -size);
+        ctx.bezierCurveTo(size * 0.8, -size * 0.5, size * 0.8, size * 0.5, 0, size);
+        ctx.bezierCurveTo(-size * 0.8, size * 0.5, -size * 0.8, -size * 0.5, 0, -size);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
     }
 
     // --- AURORA BOREALIS ---

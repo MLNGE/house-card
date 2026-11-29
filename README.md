@@ -196,9 +196,11 @@ seasonal_particle_density: 10    # 0-10 scale (0 = none, 10 = default density)
 rain_intensity: 10               # 0-10 scale, multiplied by the weather state (0 = none, 10 = default)
 
 # --- Performance ---
-animation_fps: 30                # Upper FPS cap for canvas animation (5-60, default: 30)
-# The card also throttles automatically per scene: rain/snow 30 fps, aurora/seasonal 24 fps,
-# clouds 20 fps, and clear night skies 12 fps. Idle scenes only redraw once per second.
+animation_fps: 30                # FPS cap for the sky scene (5-60, default: 30)
+# The sky scene throttles per effect: rain/snow 30 fps, aurora 24 fps, clouds 20 fps,
+# and clear night skies 12 fps. Idle scenes only redraw once per second.
+# Autumn leaves and spring petals run on a separate 60 fps layer so they stay smooth
+# without forcing the full sky scene to redraw at that rate.
 
 # --- Aurora Borealis ---
 # Requires the NOAA Aurora integration: https://www.home-assistant.io/integrations/noaa_aurora/
@@ -345,6 +347,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.0.4
+- Move autumn leaves and spring petals onto a dedicated 60 fps canvas layer, keeping them smooth while the sky scene stays on its 12-30 fps budget
 
 ### v2.0.3
 - Cap canvas animation FPS (new `animation_fps` option, default 30) and throttle per scene: rain/snow/lightning 30 fps, aurora/seasonal 24 fps, clouds 20 fps, clear night 12 fps
