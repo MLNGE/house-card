@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.7
+ * @version 1.43.8
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -539,6 +539,18 @@ class HouseCard extends HTMLElement {
             const destinationCode = typeof flight.airport_destination_code_iata === 'string'
               ? flight.airport_destination_code_iata.trim().toUpperCase()
               : '';
+            const originName = typeof flight.airport_origin_name === 'string'
+              ? flight.airport_origin_name.trim()
+              : '';
+            const originCity = typeof flight.airport_origin_city === 'string'
+              ? flight.airport_origin_city.trim()
+              : '';
+            const destinationName = typeof flight.airport_destination_name === 'string'
+              ? flight.airport_destination_name.trim()
+              : '';
+            const destinationCity = typeof flight.airport_destination_city === 'string'
+              ? flight.airport_destination_city.trim()
+              : '';
             const pathSeed = Array.from(id).reduce(
               (seed, character) => (seed * 31 + character.charCodeAt(0)) >>> 0,
               0
@@ -556,12 +568,10 @@ class HouseCard extends HTMLElement {
               },
               callsign,
               flightNumber,
-              origin: originCode || (typeof flight.airport_origin_city === 'string'
-                ? flight.airport_origin_city.trim()
-                : ''),
-              destination: destinationCode || (typeof flight.airport_destination_city === 'string'
-                ? flight.airport_destination_city.trim()
-                : ''),
+              originName: originName || originCity,
+              originCode,
+              destinationName: destinationName || destinationCity,
+              destinationCode,
               trackingUrl: (callsign || flightNumber)
                 ? `https://www.flightradar24.com/${encodeURIComponent(callsign || flightNumber)}${
                     flight.id === null || flight.id === undefined || String(flight.id).trim() === ''
@@ -585,8 +595,10 @@ class HouseCard extends HTMLElement {
           flight.direction,
           flight.callsign,
           flight.flightNumber,
-          flight.origin,
-          flight.destination,
+          flight.originName,
+          flight.originCode,
+          flight.destinationName,
+          flight.destinationCode,
           flight.trackingUrl,
           flight.altitude
         ])
@@ -745,8 +757,10 @@ class HouseCard extends HTMLElement {
             ? 'Westbound'
             : 'Not available';
         const callsign = flight.callsign || flight.flightNumber || 'Aircraft';
-        const route = flight.origin && flight.destination
-          ? `${flight.origin} to ${flight.destination}`
+        const origin = flight.originName || flight.originCode;
+        const destination = flight.destinationName || flight.destinationCode;
+        const route = origin && destination
+          ? `${origin} to ${destination}`
           : 'Route unavailable';
         const infoKey = `${callsign}|${route}|${altitude}|${direction}|${flight.trackingUrl}`;
         if (target.dataset.infoKey !== infoKey) {
@@ -796,8 +810,10 @@ class HouseCard extends HTMLElement {
 
     _updateAircraftDialog(flight, direction) {
       const callsign = flight.callsign || flight.flightNumber || 'Aircraft';
-      const route = flight.origin && flight.destination
-        ? `${flight.origin} → ${flight.destination}`
+      const origin = flight.originName || flight.originCode;
+      const destination = flight.destinationName || flight.destinationCode;
+      const route = origin && destination
+        ? `${origin} → ${destination}`
         : 'Route unavailable';
       const altitude = flight.altitude === null
         ? 'Not available'
@@ -808,18 +824,20 @@ class HouseCard extends HTMLElement {
           ? 'Westbound'
           : 'Not available';
       const dialog = this._aircraftDialogLayer.querySelector('.aircraft-dialog');
-      const infoKey = `${callsign}|${flight.origin}|${flight.destination}|${altitude}|${heading}|${flight.trackingUrl}`;
+      const infoKey = `${callsign}|${origin}|${flight.originCode}|${destination}|${flight.destinationCode}|${altitude}|${heading}|${flight.trackingUrl}`;
       if (dialog.dataset.infoKey === infoKey) return;
 
       dialog.dataset.infoKey = infoKey;
       dialog.querySelector('.aircraft-dialog__callsign').textContent = flight.callsign
         ? `Callsign: ${callsign}`
         : `Flight: ${callsign}`;
-      dialog.querySelector('.aircraft-dialog__origin').textContent = flight.origin || 'Route unavailable';
-      dialog.querySelector('.aircraft-dialog__destination').textContent = flight.origin && flight.destination
-        ? flight.destination
-        : '';
-      dialog.querySelector('.aircraft-dialog__route-arrow').hidden = !(flight.origin && flight.destination);
+      dialog.querySelector('.aircraft-dialog__origin').textContent = origin || 'Origin unavailable';
+      dialog.querySelector('.aircraft-dialog__origin-code').textContent =
+        flight.originCode && flight.originCode !== origin ? flight.originCode : '';
+      dialog.querySelector('.aircraft-dialog__destination').textContent = destination || 'Destination unavailable';
+      dialog.querySelector('.aircraft-dialog__destination-code').textContent =
+        flight.destinationCode && flight.destinationCode !== destination ? flight.destinationCode : '';
+      dialog.querySelector('.aircraft-dialog__route-arrow').hidden = !(origin && destination);
       dialog.querySelector('.aircraft-dialog__altitude').textContent = altitude;
       dialog.querySelector('.aircraft-dialog__direction').textContent = heading;
       const trackingLink = dialog.querySelector('.aircraft-dialog__link');
@@ -3262,10 +3280,11 @@ class HouseCard extends HTMLElement {
               max-height: 100%;
               overflow: auto;
               padding: 14px;
-              border: 1px solid rgba(125, 211, 252, 0.62);
-              border-radius: 14px;
-              background: rgba(8, 24, 39, 0.98);
-              box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+              border: 1px solid rgba(255, 255, 255, 0.15);
+              border-radius: 8px;
+              background: rgba(30, 30, 30, 0.98);
+              box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+              backdrop-filter: blur(10px);
               color: #f0f9ff;
               font: 500 0.78rem/1.4 sans-serif;
               pointer-events: auto;
@@ -3310,16 +3329,15 @@ class HouseCard extends HTMLElement {
               fill: currentColor;
           }
           .aircraft-dialog__route-line {
-              display: flex;
+              display: grid;
+              grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
               align-items: center;
-              gap: 9px;
+              gap: 8px;
               min-width: 0;
               color: #ffffff;
-              font-size: 1.05rem;
-              font-weight: 700;
           }
           .aircraft-dialog__route-line svg {
-              flex: 0 0 18px;
+              grid-column: 2;
               width: 18px;
               height: 18px;
               fill: #7dd3fc;
@@ -3327,9 +3345,21 @@ class HouseCard extends HTMLElement {
           .aircraft-dialog__route-arrow[hidden] {
               display: none;
           }
+          .aircraft-dialog__endpoint {
+              display: grid;
+              gap: 3px;
+              min-width: 0;
+          }
           .aircraft-dialog__origin,
           .aircraft-dialog__destination {
+              font-size: 0.82rem;
+              font-weight: 650;
               overflow-wrap: anywhere;
+          }
+          .aircraft-dialog__airport-code {
+              color: rgba(224, 242, 254, 0.72);
+              font-size: 0.66rem;
+              font-weight: 600;
           }
           .aircraft-dialog__row {
               display: flex;
@@ -3709,11 +3739,17 @@ class HouseCard extends HTMLElement {
                 </button>
               </div>
               <div class="aircraft-dialog__route-line" role="group" aria-label="Flight route">
-                <span class="aircraft-dialog__origin"></span>
+                <div class="aircraft-dialog__endpoint">
+                  <span class="aircraft-dialog__origin"></span>
+                  <small class="aircraft-dialog__airport-code aircraft-dialog__origin-code"></small>
+                </div>
                 <svg class="aircraft-dialog__route-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                   <path d="M4 11h12.17l-5.59-5.59L12 4l8 8-8 8-1.41-1.41L16.17 13H4z"></path>
                 </svg>
-                <span class="aircraft-dialog__destination"></span>
+                <div class="aircraft-dialog__endpoint">
+                  <span class="aircraft-dialog__destination"></span>
+                  <small class="aircraft-dialog__airport-code aircraft-dialog__destination-code"></small>
+                </div>
               </div>
               <div class="aircraft-dialog__row">
                 <span>Altitude</span>

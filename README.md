@@ -12,7 +12,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 |---------|-------------|
 | 🖼️ **Any Background** | Use your own images: house renders, floorplans, photos, pixel art |
 | ⛈️ **Weather Animations** | Rain, snow, fog, lightning, clouds — all animated on canvas |
-| ✈️ **Live Aircraft** | Follow nearby flights; click a plane for its route, flight details, and Flightradar24 link |
+| ✈️ **Live Aircraft** | Follow nearby flights; click a plane for airport names, flight details, and a Flightradar24 link |
 | ☀️ **Sun & Moon** | Realistic celestial bodies with accurate phases and animated glow |
 | � **Sky Gradients** | Dynamic sunrise/sunset colors that transition smoothly throughout the day |
 | 🌠 **Atmospheric Effects** | Shooting stars, seasonal particles (autumn leaves, cherry blossoms) |
@@ -27,7 +27,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 ## Features
 
 - ⛈️ **Weather Animations** - Rain, snow, fog, lightning, clouds, and stars
-- ✈️ **Live Aircraft** - Follow curved east/west flights; click a plane to see its callsign, route, altitude, direction, and Flightradar24 link
+- ✈️ **Live Aircraft** - Follow curved east/west flights; click a plane to see airport names, IATA codes, callsign, altitude, direction, and a Flightradar24 link
 - ☀️ **Daytime Sun** - Realistic sun with subtle atmospheric glow and light beams
 - 🌙 **Moon Phases** - Realistic moon rendering with accurate illumination and animated glow
 - 🌅 **Sky Gradients** - Beautiful sunrise/sunset color transitions based on real sun elevation
@@ -335,6 +335,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.43.8
+- Match the flight dialog's grey popup styling and show full origin and destination airport names with IATA codes
 
 ### v1.43.7
 - Replace the aircraft hover label with a top-layer click dialog showing the callsign, airport route, altitude, direction, and Flightradar24 link
