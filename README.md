@@ -27,7 +27,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 ## Features
 
 - ⛈️ **Weather Animations** - Rain, snow, fog, lightning, clouds, and stars
-- ✈️ **Live Aircraft** - Follow curved east/west flights; click a plane to see airport names, IATA codes, callsign, altitude, direction, and a Flightradar24 link
+- ✈️ **Live Aircraft** - Follow curved east/west flights; click a plane to see airport names, IATA codes, callsign, altitude, direction, airline, aircraft model, and a Flightradar24 link
 - ☀️ **Daytime Sun** - Realistic sun with subtle atmospheric glow and light beams
 - 🌙 **Moon Phases** - Realistic moon rendering with accurate illumination and animated glow
 - 🌅 **Sky Gradients** - Beautiful sunrise/sunset color transitions based on real sun elevation
@@ -335,6 +335,9 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v1.43.9
+- Show airline and aircraft model in the two-column flight stats, with concise origin and destination names
 
 ### v1.43.8
 - Match the flight dialog's grey popup styling and show full origin and destination airport names with IATA codes
