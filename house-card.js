@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 1.43.16
+ * @version 1.43.17
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -70,6 +70,7 @@ class HouseCard extends HTMLElement {
       
       this._particles = []; this._clouds = []; this._stars = []; this._fogParticles = [];
       this._cloudDensity = 0; this._fogLevel = 0;
+      this._cloudsPrimed = false;
       this._lightningTimer = 0; this._flashOpacity = 0; this._lightningBolt = null;
       
       // Shooting stars
@@ -3952,15 +3953,20 @@ class HouseCard extends HTMLElement {
         this._cloudDensity += (densityTarget - this._cloudDensity) * 0.04;
         if (Math.abs(densityTarget - this._cloudDensity) < 0.005) this._cloudDensity = densityTarget;
         const target = Math.round(5 * this._cloudDensity);
+        const desired = Math.round(5 * densityTarget);
 
         const active = this._clouds.reduce((count, cloud) => count + (cloud.alphaTarget === 1 ? 1 : 0), 0);
         if (active < target) {
             const cloud = this._createCloud(false);
-            cloud.x = dirX > 0 ? -200 : this._canvas.width + 200;
+            cloud.x = this._cloudsPrimed
+                ? (dirX > 0 ? -200 : this._canvas.width + 200)
+                : Math.random() * this._canvas.width;
             cloud.dirX = dirX;
+            cloud.speedScale = 0.8 + Math.random() * 0.4;
             cloud.alpha = 0;
             cloud.alphaTarget = 1;
             this._clouds.push(cloud);
+            if (active + 1 >= desired) this._cloudsPrimed = true;
         } else if (active > target) {
             let retire = null;
             this._clouds.forEach(cloud => {
@@ -3970,6 +3976,7 @@ class HouseCard extends HTMLElement {
             });
             if (retire) retire.cloud.alphaTarget = 0;
         }
+        if (!this._clouds.length && desired === 0) this._cloudsPrimed = false;
 
         const red = Math.round(255 * tint);
         const green = Math.round(255 * tint);
@@ -3980,7 +3987,7 @@ class HouseCard extends HTMLElement {
             const cloud = this._clouds[i];
             const goal = cloud.alphaTarget === 1 ? 1 : 0;
             cloud.alpha += (goal - cloud.alpha) * 0.06;
-            cloud.x += baseSpeed * 0.3 * dirX;
+            cloud.x += baseSpeed * 0.3 * dirX * (cloud.speedScale || 1);
 
             // Remove clouds that have exited the screen or fully faded out
             if (
@@ -4011,7 +4018,7 @@ class HouseCard extends HTMLElement {
     _createCloud(randomX) {
         const puffs = []; const numPuffs = 4 + Math.floor(Math.random() * 4); const cloudWidth = 100 + Math.random() * 80;
         for (let j = 0; j < numPuffs; j++) puffs.push({ xOffset: (Math.random() * cloudWidth) - (cloudWidth/2), yOffset: (Math.random() * 30) - 15, radius: 25 + Math.random() * 20, opacity: 0.1 + Math.random() * 0.2 });
-        return { x: randomX ? Math.random() * (this._canvas ? this._canvas.width : 300) : -150, y: Math.random() * 100, scale: 0.8 + Math.random() * 0.4, puffs: puffs };
+        return { x: randomX ? Math.random() * (this._canvas ? this._canvas.width : 300) : -150, y: (0.05 + Math.random() * 0.5) * (this._canvas ? this._canvas.height : 200), scale: 0.8 + Math.random() * 0.4, puffs: puffs };
     }
 
     _drawRain(intensity, windDirX, windSpeed) {

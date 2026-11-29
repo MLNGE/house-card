@@ -338,6 +338,10 @@ Examples:
 
 ## Changelog
 
+### v1.43.17
+- Spread the initial cloud fill across the full width and upper sky instead of streaming every cloud from one edge as a single clump
+- Give each cloud a randomized drift speed so the formation stretches apart over time
+
 ### v1.43.16
 - Ease cloud density and fog intensity toward their targets so weather changes fade instead of popping
 - Spawn, retire, and fade clouds individually; retire the clouds nearest the edge first and remove them only after they fade
