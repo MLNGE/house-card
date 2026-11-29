@@ -199,6 +199,7 @@ rain_intensity: 10               # 0-10 scale, multiplied by the weather state (
 animation_fps: 30                # FPS cap for the sky scene (5-60, default: 30)
 canvas_resolution: 1.0           # Canvas backing scale (0.5-1.0; lower = less pixel fill)
 badge_blur: true                 # Glass blur on badges/tiles; false removes backdrop-filter
+seasonal_particle_fps: 60        # Visual update rate for leaves/petals (10-60, default: 60)
 # The sky scene throttles per effect: rain/snow 30 fps, aurora 24 fps, clouds 20 fps,
 # and clear night skies 12 fps. Idle scenes only redraw once per second.
 # Autumn leaves and spring petals are DOM elements animated by the browser compositor,
@@ -206,6 +207,8 @@ badge_blur: true                 # Glass blur on badges/tiles; false removes bac
 # Canvas DPR is capped at 2x; use canvas_resolution below 1.0 for high-DPI displays.
 # Set badge_blur: false if the dashboard spends GPU time re-blurring badges over
 # animated weather; it removes the frosted-glass effect on badges and tiles.
+# seasonal_particle_fps quantizes the CSS leaf/petal animations (steps timing);
+# use seasonal_particle_density for a guaranteed reduction in particle work.
 
 # --- Aurora Borealis ---
 # Requires the NOAA Aurora integration: https://www.home-assistant.io/integrations/noaa_aurora/
@@ -352,6 +355,10 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.0.8
+- Add `seasonal_particle_fps` (10-60, default 60) to cap the visual update rate of CSS-rendered leaves and petals
+- Add the seasonal FPS slider to the Performance editor section
 
 ### v2.0.7
 - Add a Performance section to the visual editor: animation FPS, canvas resolution scale, and badge glass blur

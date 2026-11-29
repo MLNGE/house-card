@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.7
+ * @version 2.0.8
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -49,7 +49,7 @@ const NUMERIC_CONFIG_KEYS = [
     'scale', 'background_zoom', 'badge_opacity', 'image_x_offset', 'image_y_offset',
     'moon_position_x', 'moon_position_y', 'moon_size', 'sun_position_x', 'sun_position_y',
     'sun_size', 'aurora_intensity', 'rain_intensity', 'seasonal_particle_density',
-    'shooting_star_frequency', 'thermostat_x', 'thermostat_y', 'animation_fps', 'canvas_resolution'
+    'shooting_star_frequency', 'thermostat_x', 'thermostat_y', 'animation_fps', 'canvas_resolution', 'seasonal_particle_fps'
 ];
 const POWER_STATION_SUFFIXES = [
     { suffix: "ac_charge_limit", domain: "number", label: "AC Charge Limit", icon: "mdi:current-ac" },
@@ -216,6 +216,7 @@ class HouseCard extends HTMLElement {
         rain_intensity: 10,
         animation_fps: 30,
         canvas_resolution: 1,
+        seasonal_particle_fps: 60,
         badge_blur: true,
         aurora_entity: null,  // Optional: binary_sensor for NOAA aurora visibility
         aurora_intensity: 0.75,
@@ -3396,19 +3397,19 @@ class HouseCard extends HTMLElement {
               display: block;
               width: var(--particle-size, 9px);
               height: var(--particle-size, 9px);
-              animation: seasonal-fall var(--fall-duration, 12s) linear var(--fall-delay, 0s) infinite;
+              animation: seasonal-fall var(--fall-duration, 12s) var(--fall-ease, linear) var(--fall-delay, 0s) infinite;
           }
           .seasonal-particle__sway {
               display: block;
               width: 100%;
               height: 100%;
-              animation: seasonal-sway var(--sway-duration, 4s) ease-in-out infinite alternate;
+              animation: seasonal-sway var(--sway-duration, 4s) var(--sway-ease, ease-in-out) infinite alternate;
           }
           .seasonal-particle img {
               display: block;
               width: 100%;
               height: 100%;
-              animation: seasonal-spin var(--spin-duration, 9s) linear infinite;
+              animation: seasonal-spin var(--spin-duration, 9s) var(--spin-ease, linear) infinite;
               animation-direction: var(--spin-direction, normal);
           }
           @keyframes seasonal-fall {
@@ -4611,13 +4612,14 @@ class HouseCard extends HTMLElement {
       const isAutumn = season === 'autumn' || season === 'fall';
       const isSpring = season === 'spring';
       const density = Math.min(10, Math.max(0, Number(this._config.seasonal_particle_density ?? 10))) / 10;
+      const fps = Math.min(60, Math.max(10, Number(this._config.seasonal_particle_fps ?? 60)));
       const active = !this._reduceMotion
         && this._config.seasonal_particles !== false
         && density > 0
         && (isAutumn || isSpring);
       const { bearing } = this._getWindData();
       const direction = bearing > 180 || bearing < 0 ? 1 : -1;
-      const signature = `${active}|${isAutumn ? 'leaf' : 'petal'}|${density}|${direction}`;
+      const signature = `${active}|${isAutumn ? 'leaf' : 'petal'}|${density}|${direction}|${fps}`;
       if (signature === this._seasonalLayerSignature) return;
       this._seasonalLayerSignature = signature;
       this._seasonalLayerActive = active;
@@ -4658,7 +4660,10 @@ class HouseCard extends HTMLElement {
         const swayDuration = 2.5 + Math.random() * 3.5;
         const spinDuration = 6 + Math.random() * 10;
         const spinDirection = Math.random() < 0.5 ? 'reverse' : 'normal';
-        parts.push(`<span class="seasonal-particle" style="left:${(Math.random() * 100).toFixed(2)}%;--particle-size:${size.toFixed(1)}px;--fall-duration:${duration.toFixed(2)}s;--fall-delay:${delay.toFixed(2)}s;--drift:${drift.toFixed(1)}px;--sway:${sway.toFixed(1)}px;--sway-duration:${swayDuration.toFixed(2)}s;--spin-duration:${spinDuration.toFixed(2)}s;--spin-direction:${spinDirection};opacity:${(0.7 + Math.random() * 0.3).toFixed(2)}"><span class="seasonal-particle__sway"><img src="${this._seasonalSvg(shape, color.fill, color.stroke)}" alt=""></span></span>`);
+        const fallEase = fps < 60 ? `steps(${Math.max(1, Math.round(duration * fps))}, end)` : 'linear';
+        const swayEase = fps < 60 ? `steps(${Math.max(1, Math.round(swayDuration * fps))}, end)` : 'ease-in-out';
+        const spinEase = fps < 60 ? `steps(${Math.max(1, Math.round(spinDuration * fps))}, end)` : 'linear';
+        parts.push(`<span class="seasonal-particle" style="left:${(Math.random() * 100).toFixed(2)}%;--particle-size:${size.toFixed(1)}px;--fall-duration:${duration.toFixed(2)}s;--fall-delay:${delay.toFixed(2)}s;--fall-ease:${fallEase};--drift:${drift.toFixed(1)}px;--sway:${sway.toFixed(1)}px;--sway-duration:${swayDuration.toFixed(2)}s;--sway-ease:${swayEase};--spin-duration:${spinDuration.toFixed(2)}s;--spin-ease:${spinEase};--spin-direction:${spinDirection};opacity:${(0.7 + Math.random() * 0.3).toFixed(2)}"><span class="seasonal-particle__sway"><img src="${this._seasonalSvg(shape, color.fill, color.stroke)}" alt=""></span></span>`);
       }
 
       layer.innerHTML = parts.join('');
@@ -4919,6 +4924,7 @@ const EDITOR_SCHEMA = [
     { name: "animation_fps", default: 30, selector: { number: { min: 5, max: 60, step: 5, mode: "slider" } } },
     { name: "canvas_resolution", default: 1, selector: { number: { min: 0.5, max: 1, step: 0.05, mode: "slider" } } },
     { name: "badge_blur", default: true, selector: { boolean: {} } },
+    { name: "seasonal_particle_fps", default: 60, selector: { number: { min: 10, max: 60, step: 5, mode: "slider" } } },
     {
         type: "grid",
         name: "Debug",
@@ -4970,6 +4976,7 @@ const EDITOR_LABELS = {
     animation_fps: "Animation FPS",
     canvas_resolution: "Canvas Resolution",
     badge_blur: "Badge Glass Blur",
+    seasonal_particle_fps: "Seasonal Particle FPS",
     window_lights_debug: "Debug Window Lights",
     nav_links_debug: "Debug Nav Links",
     decorations_debug: "Debug Decorations",
@@ -5004,7 +5011,7 @@ const EDITOR_GROUPS = [
     {
         title: "Performance",
         description: "Lower the frame rate, canvas resolution, or glass blur to reduce CPU and GPU load.",
-        fields: ["animation_fps", "canvas_resolution", "badge_blur"]
+        fields: ["animation_fps", "canvas_resolution", "badge_blur", "seasonal_particle_fps"]
     },
     {
         title: "Debug",
