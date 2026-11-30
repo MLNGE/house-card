@@ -166,8 +166,8 @@ power_station_height: 18  # Height %
 # dryer_device_id: <connectlife dryer device id>
 laundry_tile_x: 72       # Horizontal position % (0 = left, 100 = right)
 laundry_tile_y: 82       # Vertical position % (0 = top, 100 = bottom)
-laundry_tile_width: 50   # Width % (20-100)
-laundry_tile_height: 22  # Height % (12-50)
+laundry_tile_width: 24   # Width % (16-100)
+laundry_tile_height: 16  # Height % (10-50)
 
 # --- Thermostat Badge ---
 # Select a climate entity in the visual editor. The badge shows current temperature,
@@ -370,6 +370,11 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.1.1
+- Shrink the washer and dryer tile to a compact 24% x 16% default, with 16-100% width and 10-50% height sliders
+- Scale the machine, door, and progress ring with the tile so they stay straight and centered at any size
+- Show status and remaining time on one line and stop reserving space when remaining time is hidden
 
 ### v2.1.0
 - Replace the washer and dryer entity pickers with ConnectLife device selectors; status, remaining time, total program time, and the start button are discovered from the selected devices

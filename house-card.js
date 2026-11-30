@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.0
+ * @version 2.1.1
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -248,8 +248,8 @@ class HouseCard extends HTMLElement {
         dryer_device_id: null,
         laundry_tile_x: 72,
         laundry_tile_y: 82,
-        laundry_tile_width: 50,
-        laundry_tile_height: 22,
+        laundry_tile_width: 24,
+        laundry_tile_height: 16,
         rooms: [
             { name: "Living Room", entity: "sensor.salon_temp", humidity_entity: "sensor.salon_humidity", co2_entity: "sensor.salon_co2", x: 50, y: 50 },
             { name: "Power", entity: "sensor.power", x: 20, y: 80, unit: "W", decimals: 0 }
@@ -2411,16 +2411,18 @@ class HouseCard extends HTMLElement {
                 </span>
                 <span class="laundry-appliance__door">
                     <span class="laundry-appliance__drum"></span>
+                    <svg class="laundry-appliance__ring" viewBox="0 0 80 80" role="progressbar" aria-valuemin="0" aria-valuemax="100" focusable="false">
+                        <circle class="laundry-appliance__ring-track" cx="40" cy="40" r="35"></circle>
+                        <circle class="laundry-appliance__ring-value" cx="40" cy="40" r="35"></circle>
+                    </svg>
+                    <span class="laundry-appliance__airflow"></span>
                 </span>
-                <span class="laundry-appliance__airflow"></span>
-                <svg class="laundry-appliance__ring" viewBox="0 0 80 80" role="progressbar" aria-valuemin="0" aria-valuemax="100" focusable="false">
-                    <circle class="laundry-appliance__ring-track" cx="40" cy="40" r="35"></circle>
-                    <circle class="laundry-appliance__ring-value" cx="40" cy="40" r="35"></circle>
-                </svg>
             </span>
             <span class="laundry-appliance__name"></span>
-            <span class="laundry-appliance__status"></span>
-            <span class="laundry-appliance__remaining" hidden></span>`;
+            <span class="laundry-appliance__meta">
+                <span class="laundry-appliance__status"></span>
+                <span class="laundry-appliance__remaining" hidden></span>
+            </span>`;
         button.addEventListener('animationend', (event) => {
             if (event.animationName === 'hcLaundryComplete') button.classList.remove('is-completing');
         });
@@ -2480,8 +2482,8 @@ class HouseCard extends HTMLElement {
         const position = {
             x: positionValue('laundry_tile_x', 72, 0, 100),
             y: positionValue('laundry_tile_y', 82, 0, 100),
-            width: positionValue('laundry_tile_width', 50, 20, 100),
-            height: positionValue('laundry_tile_height', 22, 12, 50)
+            width: positionValue('laundry_tile_width', 24, 16, 100),
+            height: positionValue('laundry_tile_height', 16, 10, 50)
         };
         tile.style.top = `${position.y}%`;
         tile.style.left = `${position.x}%`;
@@ -2543,7 +2545,7 @@ class HouseCard extends HTMLElement {
             button.querySelector('.laundry-appliance__name').textContent = name;
             button.querySelector('.laundry-appliance__status').textContent = status.label;
             const remainingElement = button.querySelector('.laundry-appliance__remaining');
-            remainingElement.textContent = remaining ? `Time left · ${remaining}` : '';
+            remainingElement.textContent = remaining;
             remainingElement.hidden = !remaining;
         });
     }
@@ -4216,12 +4218,13 @@ class HouseCard extends HTMLElement {
               transform: translate(-50%, -50%);
               display: grid;
               align-items: stretch;
-              gap: 1px;
+              gap: 0;
               min-width: 0;
-              padding: 6px;
+              padding: 4px;
               overflow: hidden;
+              container-type: size;
               border: 1px solid rgba(255, 255, 255, 0.22);
-              border-radius: 14px;
+              border-radius: 12px;
               background: rgba(16, 22, 28, var(--badge-opacity, 0.82));
               box-shadow: 0 4px 10px rgba(0, 0, 0, 0.42);
               backdrop-filter: blur(8px);
@@ -4236,17 +4239,17 @@ class HouseCard extends HTMLElement {
               flex-direction: column;
               align-items: center;
               justify-content: center;
-              gap: 2px;
-              padding: 2px 4px;
+              gap: 1px;
+              padding: 0 2px;
               border: 0;
-              border-radius: 9px;
+              border-radius: 8px;
               background: transparent;
               color: inherit;
               font: inherit;
               text-align: center;
               cursor: pointer;
               touch-action: manipulation;
-              transition: background-color 160ms ease, transform 160ms ease;
+              transition: background-color 160ms ease;
           }
           .laundry-appliance + .laundry-appliance {
               border-left: 1px solid rgba(255, 255, 255, 0.18);
@@ -4254,7 +4257,6 @@ class HouseCard extends HTMLElement {
           }
           .laundry-appliance:hover {
               background: rgba(255, 255, 255, 0.08);
-              transform: translateY(-1px);
           }
           .laundry-appliance:focus-visible {
               z-index: 1;
@@ -4265,73 +4267,73 @@ class HouseCard extends HTMLElement {
           .laundry-appliance__machine {
               position: relative;
               display: block;
-              flex: 0 1 62%;
-              width: clamp(42px, 42%, 62px);
-              min-height: 40px;
-              max-height: 72px;
-              aspect-ratio: 0.78;
+              flex: 0 1 auto;
+              width: auto;
+              height: 46cqh;
+              max-width: 74%;
+              aspect-ratio: 0.84;
               border: 1px solid rgba(20, 33, 42, 0.3);
-              border-radius: 8px;
+              border-radius: 5px;
               background: linear-gradient(145deg, #f8fafb 0%, #d7e0e5 100%);
-              box-shadow: 0 3px 7px rgba(0, 0, 0, 0.28);
+              box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
           }
           .laundry-appliance__panel {
               position: absolute;
-              top: 6px;
-              right: 6px;
-              left: 6px;
+              top: 7%;
+              right: 10%;
+              left: 10%;
               display: flex;
-              height: 7px;
+              height: 15%;
               align-items: center;
               justify-content: space-between;
           }
           .laundry-appliance__display {
-              width: 43%;
-              height: 5px;
-              border-radius: 2px;
+              width: 44%;
+              height: 62%;
+              border-radius: 1px;
               background: #29414d;
               box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
           }
           .laundry-appliance__dial {
-              width: 7px;
-              height: 7px;
+              height: 100%;
+              aspect-ratio: 1;
               border: 1px solid #7c8b91;
               border-radius: 50%;
               background: #b7c2c7;
           }
           .laundry-appliance__door {
               position: absolute;
-              top: 22px;
+              top: 40%;
               left: 50%;
               display: grid;
-              width: 31px;
-              height: 31px;
+              width: 58%;
+              aspect-ratio: 1;
               place-items: center;
               transform: translateX(-50%);
-              border: 3px solid #edf2f4;
+              border: 2px solid #edf2f4;
               border-radius: 50%;
               background: #344b57;
               box-shadow: inset 0 0 0 1px rgba(23, 38, 47, 0.6);
           }
           .laundry-appliance__drum {
               position: relative;
-              width: 21px;
-              height: 21px;
+              width: 68%;
+              aspect-ratio: 1;
               border: 1px solid rgba(220, 237, 244, 0.48);
               border-radius: 50%;
               background: radial-gradient(circle at 34% 30%, #84a1ad 0 13%, #314954 58%, #1d313b 100%);
-              box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.55);
+              box-shadow: inset 0 0 3px rgba(0, 0, 0, 0.55);
           }
           .laundry-appliance__drum::after {
               position: absolute;
-              inset: 4px;
+              inset: 20%;
               border: 1px solid rgba(231, 245, 249, 0.52);
               border-radius: 50%;
               content: "";
           }
           .laundry-appliance__airflow {
               position: absolute;
-              inset: -4px;
+              inset: -44%;
               border: 1px dashed rgba(255, 202, 132, 0.7);
               border-right-color: transparent;
               border-bottom-color: transparent;
@@ -4341,18 +4343,17 @@ class HouseCard extends HTMLElement {
           }
           .laundry-appliance__ring {
               position: absolute;
-              top: 50%;
-              left: 50%;
-              width: 78px;
-              height: 78px;
+              top: -22%;
+              left: -22%;
+              width: 144%;
+              height: 144%;
               overflow: visible;
-              transform: translate(-50%, -50%);
               pointer-events: none;
           }
           .laundry-appliance__ring-track,
           .laundry-appliance__ring-value {
               fill: none;
-              stroke-width: 2.4;
+              stroke-width: 4.2;
           }
           .laundry-appliance__ring-track {
               stroke: rgba(255, 255, 255, 0.28);
@@ -4369,8 +4370,7 @@ class HouseCard extends HTMLElement {
               animation: hcLaundryProgressSweep 2s linear infinite;
           }
           .laundry-appliance__name,
-          .laundry-appliance__status,
-          .laundry-appliance__remaining {
+          .laundry-appliance__meta {
               display: block;
               max-width: 100%;
               overflow: hidden;
@@ -4378,20 +4378,40 @@ class HouseCard extends HTMLElement {
               white-space: nowrap;
           }
           .laundry-appliance__name {
-              font-size: clamp(0.58rem, 1.8vw, 0.72rem);
+              font-size: clamp(8px, 13cqh, 11px);
               font-weight: 700;
-              line-height: 1.15;
+              line-height: 1.1;
+          }
+          .laundry-appliance__meta {
+              display: flex;
+              min-width: 0;
+              align-items: baseline;
+              justify-content: center;
+              color: rgba(255, 255, 255, 0.84);
+              font-size: clamp(7px, 11cqh, 10px);
+              line-height: 1.1;
+          }
+          .laundry-appliance__status,
+          .laundry-appliance__remaining {
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
           }
           .laundry-appliance__status {
-              color: rgba(255, 255, 255, 0.86);
-              font-size: clamp(0.54rem, 1.55vw, 0.64rem);
-              line-height: 1.1;
+              flex: 0 1 auto;
           }
           .laundry-appliance__remaining {
+              flex: 0 1 auto;
               color: rgba(255, 255, 255, 0.74);
-              font-size: clamp(0.5rem, 1.4vw, 0.6rem);
               font-variant-numeric: tabular-nums;
-              line-height: 1.1;
+          }
+          .laundry-appliance__remaining:not([hidden])::before {
+              margin: 0 0.35em;
+              opacity: 0.6;
+              content: "·";
+          }
+          .laundry-appliance__remaining[hidden] {
+              display: none;
           }
           .laundry-appliance.is-running .laundry-appliance__drum {
               animation: hcLaundryWashSpin 4.8s linear infinite;
@@ -4427,7 +4447,7 @@ class HouseCard extends HTMLElement {
               to { transform: rotate(360deg); }
           }
           @keyframes hcLaundryAirflow {
-              to { transform: translateY(-2px) rotate(360deg); }
+              to { transform: rotate(360deg); }
           }
           @keyframes hcLaundryProgressSweep {
               to { transform: rotate(270deg); }
@@ -4437,9 +4457,8 @@ class HouseCard extends HTMLElement {
               100% { transform: translateY(0) scale(1); filter: brightness(1); }
           }
           @media (max-width: 420px) {
-              .laundry-appliances-tile { padding: 4px; }
+              .laundry-appliances-tile { padding: 3px; }
               .laundry-appliance { padding-right: 1px; padding-left: 1px; }
-              .laundry-appliance__machine { width: 42px; }
           }
           @media (prefers-reduced-motion: reduce) {
               .laundry-appliance,
@@ -5622,8 +5641,8 @@ class HouseCardEditor extends HTMLElement {
         this._renderSliderGroup(this._laundrySlidersContainer, [
             { key: "laundry_tile_x", label: "Position X (%)", min: 0, max: 100, step: 1, def: 72 },
             { key: "laundry_tile_y", label: "Position Y (%)", min: 0, max: 100, step: 1, def: 82 },
-            { key: "laundry_tile_width", label: "Width (%)", min: 20, max: 100, step: 1, def: 50 },
-            { key: "laundry_tile_height", label: "Height (%)", min: 12, max: 50, step: 1, def: 22 }
+            { key: "laundry_tile_width", label: "Width (%)", min: 16, max: 100, step: 1, def: 24 },
+            { key: "laundry_tile_height", label: "Height (%)", min: 10, max: 50, step: 1, def: 16 }
         ]);
     }
 
