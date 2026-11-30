@@ -374,6 +374,11 @@ Examples:
 
 ## Changelog
 
+### v2.1.9
+- Show `left` after the remaining time so the large hero number reads unambiguously
+- Keep total time in the metrics and state only the percentage under the progress bar
+- Compact the dialog (three metric columns on wide dialogs, tighter spacing, shorter device-page link) so short cards no longer show a scrollbar
+
 ### v2.1.8
 - Rework the appliance dialog around one progress hero: status, remaining time, and a progress bar
 - Show readable door, temperature, energy, water, and spin-speed values with units

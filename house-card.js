@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.8
+ * @version 2.1.9
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2559,7 +2559,6 @@ class HouseCard extends HTMLElement {
         const program = this._formatLaundryHumanValue(item.program);
         const phase = this._formatLaundryHumanValue(item.phase);
         const total = this._formatLaundryEntityValue(item.total);
-        const active = status.state === 'running' || status.state === 'paused';
         const rows = [
             ['Program', program],
             ['Phase', phase],
@@ -2567,9 +2566,9 @@ class HouseCard extends HTMLElement {
             ['Temperature', this._formatLaundryTemperature(item.temperature)],
             ['Energy', this._formatLaundryEntityValue(item.energy)],
             ['Water', this._formatLaundryEntityValue(item.water)],
-            ['Spin speed', this._formatLaundrySpin(item.spin)]
+            ['Spin speed', this._formatLaundrySpin(item.spin)],
+            ['Total time', total]
         ];
-        if (total && !(active && progress !== null)) rows.splice(4, 0, ['Total time', total]);
         const visibleRows = rows.filter(([, value]) => value);
 
         const infoKey = [name, status.state, status.label, remaining, progress, ...visibleRows.flat(), item.deviceId].join('|');
@@ -2585,7 +2584,7 @@ class HouseCard extends HTMLElement {
 
         const remainingElement = dialog.querySelector('.laundry-dialog__remaining');
         remainingElement.textContent = remaining;
-        remainingElement.hidden = !remaining;
+        dialog.querySelector('.laundry-dialog__remaining-group').hidden = !remaining;
 
         const progressBlock = dialog.querySelector('.laundry-dialog__progress-block');
         const progressBar = dialog.querySelector('.laundry-dialog__progress');
@@ -2605,7 +2604,7 @@ class HouseCard extends HTMLElement {
             progressBar.setAttribute('aria-valuetext', `${progressValue}% complete`);
             progressCaption.textContent = status.state === 'complete'
                 ? 'Done'
-                : total ? `${progressValue}% · ${total} total` : `${progressValue}% complete`;
+                : `${progressValue}% complete`;
         }
 
         const metrics = dialog.querySelector('.laundry-dialog__metrics');
@@ -4042,10 +4041,10 @@ class HouseCard extends HTMLElement {
           }
           .aircraft-dialog__close {
               display: grid;
-              flex: 0 0 40px;
+              flex: 0 0 36px;
               place-items: center;
-              width: 40px;
-              height: 40px;
+              width: 36px;
+              height: 36px;
               padding: 0;
               border: 1px solid rgba(224, 242, 254, 0.28);
               border-radius: 8px;
@@ -4135,7 +4134,7 @@ class HouseCard extends HTMLElement {
           }
           .laundry-dialog__hero {
               display: grid;
-              gap: 8px;
+              gap: 6px;
           }
           .laundry-dialog__summary {
               display: flex;
@@ -4185,13 +4184,23 @@ class HouseCard extends HTMLElement {
               font-variant-numeric: tabular-nums;
               line-height: 1.1;
           }
-          .laundry-dialog__remaining[hidden],
+          .laundry-dialog__remaining-group {
+              display: inline-flex;
+              align-items: baseline;
+              gap: 4px;
+          }
+          .laundry-dialog__remaining-group[hidden],
           .laundry-dialog__progress-block[hidden] {
               display: none;
           }
+          .laundry-dialog__remaining-left {
+              color: rgba(224, 242, 254, 0.78);
+              font-size: 0.72rem;
+              font-weight: 600;
+          }
           .laundry-dialog__progress-block {
               display: grid;
-              gap: 6px;
+              gap: 4px;
           }
           .laundry-dialog__progress {
               height: 4px;
@@ -4219,23 +4228,26 @@ class HouseCard extends HTMLElement {
               font-size: 0.72rem;
               font-variant-numeric: tabular-nums;
           }
+          .laundry-dialog {
+              gap: 10px;
+          }
           .laundry-dialog__metrics {
-              grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-              gap: 12px;
-              margin-top: 4px;
+              grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+              gap: 10px;
+              margin-top: 0;
           }
           .laundry-dialog__metrics .aircraft-dialog__row span {
               font-size: 0.72rem;
               overflow-wrap: anywhere;
           }
           .laundry-dialog__metrics .aircraft-dialog__row b {
-              font-size: 0.85rem;
+              font-size: 0.82rem;
           }
           .laundry-dialog__open {
               box-sizing: border-box;
-              min-height: 44px;
-              padding: 10px 0;
-              margin-top: 4px;
+              min-height: 36px;
+              padding: 6px 0;
+              margin-top: 0;
           }
           .aircraft-dialog__link[hidden] {
               display: none;
@@ -4971,7 +4983,10 @@ class HouseCard extends HTMLElement {
               <div class="laundry-dialog__hero" aria-live="polite">
                 <div class="laundry-dialog__summary">
                   <span class="laundry-dialog__status"></span>
-                  <strong class="laundry-dialog__remaining" hidden></strong>
+                  <span class="laundry-dialog__remaining-group" hidden>
+                    <strong class="laundry-dialog__remaining"></strong>
+                    <small class="laundry-dialog__remaining-left">left</small>
+                  </span>
                 </div>
                 <div class="laundry-dialog__progress-block" hidden>
                   <div class="laundry-dialog__progress" role="progressbar" aria-label="Cycle progress" aria-valuemin="0" aria-valuemax="100">
