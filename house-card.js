@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.11
+ * @version 2.1.12
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -5091,9 +5091,19 @@ class HouseCard extends HTMLElement {
                   align-items: flex-start;
                   gap: 0;
               }
+              .laundry-appliance__name,
+              .laundry-appliance__state {
+                  line-height: 1;
+              }
               .laundry-appliance__bar {
                   width: 100%;
                   max-width: none;
+                  height: 2px;
+                  margin-top: 0;
+              }
+              .laundry-appliance.is-unavailable .laundry-appliance__bar,
+              .laundry-appliance.is-unknown .laundry-appliance__bar {
+                  display: none;
               }
           }
           @container (max-width: 78px) {

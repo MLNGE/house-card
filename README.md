@@ -374,6 +374,11 @@ Examples:
 
 ## Changelog
 
+### v2.1.12
+- Give the compact two-row appliance tile breathing room: 3px above the divider when idle and 2px for the progress bar when running
+- Hide the empty progress track on offline/unknown appliances in the narrow tile layout
+- Slim the narrow-layout progress bar to 2px and tighten the compact labels so nothing sits on the divider
+
 ### v2.1.11
 - Add AC, USB, and DC output switches to the power-station popup
 - Show each switch's live state, disable it when the entity is unavailable, and hide outputs the device does not expose
