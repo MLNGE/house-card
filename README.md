@@ -372,6 +372,10 @@ Examples:
 
 ## Changelog
 
+### v2.1.5
+- Lay out the power-station tile like the appliance tiles: power-station icon on the left, stats above, battery bar and percentage at the bottom
+- Shorten the power labels to `I` and `O` and tighten spacing so long titles and values fit on small tiles
+
 ### v2.1.4
 - Give the power-station tile a full-width battery progress bar with the percentage beside it
 - Label the power row IN and OUT and raise the smallest tile text to 9px

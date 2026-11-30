@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.4
+ * @version 2.1.5
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2293,10 +2293,33 @@ class HouseCard extends HTMLElement {
 
         container.innerHTML = `
           <div class="power-station-tile" data-entity="${entityId}" data-device-id="${data.deviceId || ''}" style="top: ${y}%; left: ${x}%; width: ${width}%; height: ${height}%">
-            <div class="power-station-tile__header">
-              <ha-icon icon="mdi:battery"></ha-icon>
-              <div class="power-station-tile__title-wrap">
+            <div class="power-station-tile__body">
+              <ha-icon class="power-station-tile__icon" icon="mdi:home-battery"></ha-icon>
+              <div class="power-station-tile__content">
                 <div class="power-station-tile__title">${powerTitle}</div>
+                <div class="power-station-tile__summary">
+                  <span class="power-station-tile__io" title="Input power">
+                    <span class="power-station-tile__io-label">I</span>
+                    <span class="power-station-tile__value power-station-tile__value--input">${inputSummary}</span>
+                    <span class="power-station-tile__unit">W</span>
+                  </span>
+                  <span class="power-station-tile__io" title="Output power">
+                    <span class="power-station-tile__io-label">O</span>
+                    <span class="power-station-tile__value power-station-tile__value--output">${outputSummary}</span>
+                    <span class="power-station-tile__unit">W</span>
+                  </span>
+                </div>
+                <div class="power-station-tile__meta">
+                  <span class="power-station-tile__meta-item power-station-tile__meta-remain">
+                    <span class="power-station-tile__meta-label">Remain</span>
+                    <span class="power-station-tile__meta-value">${data.summary.remaining}</span>
+                  </span>
+                  <span class="power-station-tile__meta-divider">/</span>
+                  <span class="power-station-tile__meta-item power-station-tile__meta-temp">
+                    <span class="power-station-tile__meta-label">Temp</span>
+                    <span class="power-station-tile__meta-value">${data.summary.temperature}</span>
+                  </span>
+                </div>
               </div>
             </div>
             <div class="power-station-tile__battery">
@@ -2304,29 +2327,6 @@ class HouseCard extends HTMLElement {
                 <span class="power-station-tile__battery-fill" style="width: ${batteryPercent}%"></span>
               </span>
               <span class="power-station-tile__battery-value">${data.summary.battery}</span>
-            </div>
-            <div class="power-station-tile__summary">
-              <span class="power-station-tile__io">
-                <span class="power-station-tile__io-label">IN</span>
-                <span class="power-station-tile__value power-station-tile__value--input">${inputSummary}</span>
-                <span class="power-station-tile__unit">W</span>
-              </span>
-              <span class="power-station-tile__io">
-                <span class="power-station-tile__io-label">OUT</span>
-                <span class="power-station-tile__value power-station-tile__value--output">${outputSummary}</span>
-                <span class="power-station-tile__unit">W</span>
-              </span>
-            </div>
-            <div class="power-station-tile__meta">
-              <span class="power-station-tile__meta-item power-station-tile__meta-remain">
-                <span class="power-station-tile__meta-label">Remain</span>
-                <span class="power-station-tile__meta-value">${data.summary.remaining}</span>
-              </span>
-              <span class="power-station-tile__meta-divider">/</span>
-              <span class="power-station-tile__meta-item power-station-tile__meta-temp">
-                <span class="power-station-tile__meta-label">Temp</span>
-                <span class="power-station-tile__meta-value">${data.summary.temperature}</span>
-              </span>
             </div>
           </div>`;
 
@@ -4220,26 +4220,31 @@ class HouseCard extends HTMLElement {
               border-color: rgba(255,255,255, calc(var(--badge-opacity, 0.82) * 0.35));
               box-shadow: 0 6px 12px rgba(0,0,0, calc(var(--badge-opacity, 0.82) * 0.6));
           }
-          .power-station-tile__header {
+          .power-station-tile__body {
               display: flex;
+              flex: 1 1 auto;
               align-items: center;
-              gap: 5px;
+              gap: 4px;
               min-width: 0;
           }
-          .power-station-tile__header ha-icon {
-              --mdc-icon-size: 15px;
-              color: #4ade80;
+          .power-station-tile__icon {
+              --mdc-icon-size: 18px;
               flex: 0 0 auto;
+              color: #4ade80;
               filter: drop-shadow(0 0 3px rgba(74, 222, 128, 0.45));
           }
-          .power-station-tile__title-wrap {
+          .power-station-tile__content {
+              display: flex;
+              flex: 1 1 auto;
               min-width: 0;
+              flex-direction: column;
+              gap: 1px;
           }
           .power-station-tile__title {
               overflow: hidden;
-              font-size: 0.72rem;
+              font-size: 0.64rem;
               font-weight: 800;
-              letter-spacing: 0.03em;
+              letter-spacing: 0;
               line-height: 1.1;
               text-overflow: ellipsis;
               text-transform: uppercase;
@@ -4279,9 +4284,9 @@ class HouseCard extends HTMLElement {
           .power-station-tile__summary {
               display: flex;
               align-items: baseline;
-              gap: 8px;
+              gap: 5px;
               min-width: 0;
-              font-size: 0.68rem;
+              font-size: 0.64rem;
               font-weight: 700;
               line-height: 1.15;
               white-space: nowrap;
@@ -4290,7 +4295,7 @@ class HouseCard extends HTMLElement {
           .power-station-tile__io {
               display: inline-flex;
               align-items: baseline;
-              gap: 2px;
+              gap: 1px;
               min-width: 0;
           }
           .power-station-tile__io-label {
@@ -4311,6 +4316,7 @@ class HouseCard extends HTMLElement {
               color: #f87171;
           }
           .power-station-tile__unit {
+              margin-left: -1px;
               color: rgba(255, 255, 255, 0.82);
               font-size: 9px;
               font-weight: 600;
@@ -4345,8 +4351,8 @@ class HouseCard extends HTMLElement {
               color: rgba(255, 255, 255, 0.4);
           }
           @container (max-width: 120px) {
-              .power-station-tile__header ha-icon {
-                  --mdc-icon-size: 13px;
+              .power-station-tile__icon {
+                  --mdc-icon-size: 15px;
               }
               .power-station-tile__meta-temp,
               .power-station-tile__meta-divider {
