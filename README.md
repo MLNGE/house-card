@@ -22,6 +22,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 | 💡 **Interactive Lights** | Click windows to toggle lights with realistic glow effects |
 | 🔗 **Navigation Hotspots** | Clickable areas to navigate between HA views |
 | 🔋 **Power Station Tile** | Live stats tile with long-press menu to toggle AC/USB output switches |
+| 🧺 **ConnectLife Washer & Dryer Tile** | Side-by-side appliance visuals with state-driven motion, cycle progress, remaining time, and More Info controls |
 | ⏱️ **Quick Countdown Presets** | Long-press a switch to set its countdown to 15, 30, or 45 minutes |
 
 ## Features
@@ -42,6 +43,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 - 🖼️ **Seasonal Images** - Automatic day/night and seasonal background changes
 - 🎄 **Christmas Mode** - Special images from Dec 14 - Jan 14
 - 🔋 **Power Station Tile** - Live stats overlay with long-press context menu to toggle AC output and USB output switches
+- 🧺 **ConnectLife Washer & Dryer Tile** - Show the washer and dryer side by side; drum and airflow animations follow their states, with a cycle-progress ring and remaining time when configured. The ring uses only a valid 0-100 progress value (or shows an indeterminate sweep while running). Tapping opens the configured controls entity's More Info dialog, falling back to the status entity.
 - ⏱️ **Quick Countdown Presets** - Set a switch countdown to 15, 30, or 45 minutes with one tap
 
 ## Required Integrations
@@ -153,6 +155,23 @@ power_station_x: 26       # Horizontal position % (0 = left, 100 = right)
 power_station_y: 84       # Vertical position %
 power_station_width: 34   # Width %
 power_station_height: 18  # Height %
+
+# --- Washer & Dryer Tile (ConnectLife) ---
+# Select each appliance's status entity. Optional progress entities should report 0-100%.
+# Remaining-time entities display their state and unit (numeric values without a unit are shown as minutes).
+# Tap an appliance to open its controls entity's More Info dialog, or its status entity if unset.
+# washer_entity: sensor.your_washer_status
+# washer_progress_entity: sensor.your_washer_progress
+# washer_remaining_entity: sensor.your_washer_remaining_time
+# washer_control_entity: button.your_washer_controls
+# dryer_entity: sensor.your_dryer_status
+# dryer_progress_entity: sensor.your_dryer_progress
+# dryer_remaining_entity: sensor.your_dryer_remaining_time
+# dryer_control_entity: button.your_dryer_controls
+laundry_tile_x: 72       # Horizontal position % (0 = left, 100 = right)
+laundry_tile_y: 82       # Vertical position % (0 = top, 100 = bottom)
+laundry_tile_width: 50   # Width % (20-100)
+laundry_tile_height: 22  # Height % (12-50)
 
 # --- Thermostat Badge ---
 # Select a climate entity in the visual editor. The badge shows current temperature,
@@ -355,6 +374,11 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.0.9
+- Add an optional side-by-side washer and dryer tile with explicitly mapped status, progress, remaining-time, and controls entities
+- Animate washer and dryer visuals from their current states, show a truthful progress ring, and honor reduced-motion preferences
+- Add tile placement controls to the visual editor and document ConnectLife configuration
 
 ### v2.0.8
 - Add `seasonal_particle_fps` (10-60, default 60) to cap the visual update rate of CSS-rendered leaves and petals

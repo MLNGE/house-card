@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.8
+ * @version 2.0.9
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -49,7 +49,8 @@ const NUMERIC_CONFIG_KEYS = [
     'scale', 'background_zoom', 'badge_opacity', 'image_x_offset', 'image_y_offset',
     'moon_position_x', 'moon_position_y', 'moon_size', 'sun_position_x', 'sun_position_y',
     'sun_size', 'aurora_intensity', 'rain_intensity', 'seasonal_particle_density',
-    'shooting_star_frequency', 'thermostat_x', 'thermostat_y', 'animation_fps', 'canvas_resolution', 'seasonal_particle_fps'
+    'shooting_star_frequency', 'thermostat_x', 'thermostat_y', 'animation_fps', 'canvas_resolution', 'seasonal_particle_fps',
+    'laundry_tile_x', 'laundry_tile_y', 'laundry_tile_width', 'laundry_tile_height'
 ];
 const POWER_STATION_SUFFIXES = [
     { suffix: "ac_charge_limit", domain: "number", label: "AC Charge Limit", icon: "mdi:current-ac" },
@@ -163,6 +164,9 @@ class HouseCard extends HTMLElement {
       this._lastWindowLightsData = null;
     this._lastPowerStationData = null;
     this._lastPowerStationPos = null;
+    this._lastLaundryConfig = null;
+    this._lastLaundryStatuses = { washer: null, dryer: null };
+    this._laundryContainer = null;
     this._lastThermostatBadgeData = null;
     this._lastThermostatBadgePos = null;
     this._lastAircraftData = null;
@@ -233,6 +237,18 @@ class HouseCard extends HTMLElement {
         power_station_y: 84,
         power_station_width: 34,
         power_station_height: 18,
+        washer_entity: null,
+        washer_progress_entity: null,
+        washer_remaining_entity: null,
+        washer_control_entity: null,
+        dryer_entity: null,
+        dryer_progress_entity: null,
+        dryer_remaining_entity: null,
+        dryer_control_entity: null,
+        laundry_tile_x: 72,
+        laundry_tile_y: 82,
+        laundry_tile_width: 50,
+        laundry_tile_height: 22,
         rooms: [
             { name: "Living Room", entity: "sensor.salon_temp", humidity_entity: "sensor.salon_humidity", co2_entity: "sensor.salon_co2", x: 50, y: 50 },
             { name: "Power", entity: "sensor.power", x: 20, y: 80, unit: "W", decimals: 0 }
@@ -334,6 +350,7 @@ class HouseCard extends HTMLElement {
             this._decorationsRendered = false; // Reset so decorations re-render on config change
             this._lastPowerStationData = null;
             this._lastPowerStationPos = null;
+            this._lastLaundryConfig = null;
             this._lastThermostatBadgeData = null;
             this._lastThermostatBadgePos = null;
             this._render();
@@ -619,6 +636,7 @@ class HouseCard extends HTMLElement {
       this._updateWindowLights();
       this._updateThermostatBadge();
     this._updatePowerStationTile();
+      this._updateLaundryTile();
       this._updateNavLinks();
       this._updateSeasonalParticles();
       if (!this._decorationsRendered) this._updateDecorations();
@@ -2291,6 +2309,211 @@ class HouseCard extends HTMLElement {
         this._attachPowerStationHandlers(container);
     }
 
+    _getLaundryState(entityId) {
+        return entityId && this._hass?.states ? this._hass.states[entityId] || null : null;
+    }
+
+    _normalizeLaundryStatus(rawState) {
+        const raw = rawState === undefined || rawState === null ? '' : String(rawState).trim();
+        const value = raw.toLowerCase().replace(/[_-]+/g, ' ');
+        if (!value || value === 'unknown' || value === 'unavailable') {
+            return { state: 'unavailable', label: 'Unavailable' };
+        }
+        if (/\b(error|fault|failure)\b/.test(value)) return { state: 'error', label: 'Error' };
+        if (/\b(paused|pause|suspended|suspend)\b/.test(value)) return { state: 'paused', label: 'Paused' };
+        if (/\b(done|finished|complete|completed)\b/.test(value)) return { state: 'complete', label: 'Complete' };
+        if (/\b(on|idle|off|standby|ready|stopped)\b/.test(value)) return { state: 'idle', label: 'Idle' };
+        if (/\b(run|running|wash|washing|rinse|rinsing|spin|spinning|dry|drying|working|process|cycle)\b/.test(value)) {
+            return { state: 'running', label: 'Running' };
+        }
+        return {
+            state: 'unknown',
+            label: value.charAt(0).toUpperCase() + value.slice(1)
+        };
+    }
+
+    _getLaundryProgress(entityId) {
+        const state = this._getLaundryState(entityId);
+        if (!state || state.state === 'unknown' || state.state === 'unavailable') return null;
+        const progress = Number(state.state);
+        return Number.isFinite(progress) && progress >= 0 && progress <= 100 ? progress : null;
+    }
+
+    _getLaundryRemaining(entityId) {
+        const state = this._getLaundryState(entityId);
+        if (!state || state.state === 'unknown' || state.state === 'unavailable') return '';
+        const value = String(state.state).trim();
+        if (!value) return '';
+        const unit = String(state.attributes?.unit_of_measurement || '').trim();
+        if (unit) return `${value} ${unit}`;
+        return Number.isFinite(Number(value)) ? `${value} min` : value;
+    }
+
+    _createLaundryAppliance(role, entityId) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `laundry-appliance laundry-appliance--${role}`;
+        button.dataset.role = role;
+        button.dataset.statusEntity = entityId;
+        button.innerHTML = `
+            <span class="laundry-appliance__machine" aria-hidden="true">
+                <span class="laundry-appliance__panel">
+                    <span class="laundry-appliance__display"></span>
+                    <span class="laundry-appliance__dial"></span>
+                </span>
+                <span class="laundry-appliance__door">
+                    <span class="laundry-appliance__drum"></span>
+                </span>
+                <span class="laundry-appliance__airflow"></span>
+                <svg class="laundry-appliance__ring" viewBox="0 0 80 80" role="progressbar" aria-valuemin="0" aria-valuemax="100" focusable="false">
+                    <circle class="laundry-appliance__ring-track" cx="40" cy="40" r="35"></circle>
+                    <circle class="laundry-appliance__ring-value" cx="40" cy="40" r="35"></circle>
+                </svg>
+            </span>
+            <span class="laundry-appliance__name"></span>
+            <span class="laundry-appliance__status"></span>
+            <span class="laundry-appliance__remaining" hidden></span>`;
+        button.addEventListener('animationend', (event) => {
+            if (event.animationName === 'hcLaundryComplete') button.classList.remove('is-completing');
+        });
+        return button;
+    }
+
+    _attachLaundryHandlers(container) {
+        if (this._laundryContainer === container) return;
+        this._laundryContainer = container;
+        container.addEventListener('click', (event) => {
+            const appliance = event.target.closest('.laundry-appliance');
+            if (!appliance || !container.contains(appliance)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this._fireMoreInfo(appliance.dataset.controlEntity || appliance.dataset.statusEntity);
+        });
+    }
+
+    _updateLaundryTile() {
+        const container = this.shadowRoot.querySelector('.laundry-layer');
+        if (!container) return;
+
+        const appliances = [
+            {
+                role: 'washer',
+                entity: this._config.washer_entity,
+                progress: this._config.washer_progress_entity,
+                remaining: this._config.washer_remaining_entity,
+                control: this._config.washer_control_entity,
+                fallbackName: 'Washing machine'
+            },
+            {
+                role: 'dryer',
+                entity: this._config.dryer_entity,
+                progress: this._config.dryer_progress_entity,
+                remaining: this._config.dryer_remaining_entity,
+                control: this._config.dryer_control_entity,
+                fallbackName: 'Dryer'
+            }
+        ].map((item) => ({
+            ...item,
+            entity: typeof item.entity === 'string' ? item.entity.trim() : '',
+            progress: typeof item.progress === 'string' ? item.progress.trim() : '',
+            remaining: typeof item.remaining === 'string' ? item.remaining.trim() : '',
+            control: typeof item.control === 'string' ? item.control.trim() : ''
+        })).filter((item) => item.entity);
+
+        if (appliances.length === 0) {
+            container.replaceChildren();
+            this._lastLaundryConfig = null;
+            this._lastLaundryStatuses = { washer: null, dryer: null };
+            return;
+        }
+
+        const configHash = JSON.stringify(appliances.map(({ role, entity, progress, remaining, control }) =>
+            [role, entity, progress, remaining, control]
+        ));
+        let tile = container.querySelector('.laundry-appliances-tile');
+        if (this._lastLaundryConfig !== configHash || !tile) {
+            tile = document.createElement('div');
+            tile.className = 'laundry-appliances-tile';
+            tile.setAttribute('role', 'group');
+            tile.setAttribute('aria-label', 'Laundry appliances');
+            appliances.forEach((item) => tile.appendChild(this._createLaundryAppliance(item.role, item.entity)));
+            container.replaceChildren(tile);
+            this._lastLaundryConfig = configHash;
+        }
+
+        const positionValue = (key, fallback, min, max) => {
+            const rawValue = this._config[key];
+            const value = Number(rawValue);
+            return Math.min(max, Math.max(min, rawValue !== null && rawValue !== '' && Number.isFinite(value) ? value : fallback));
+        };
+        const position = {
+            x: positionValue('laundry_tile_x', 72, 0, 100),
+            y: positionValue('laundry_tile_y', 82, 0, 100),
+            width: positionValue('laundry_tile_width', 50, 20, 100),
+            height: positionValue('laundry_tile_height', 22, 12, 50)
+        };
+        tile.style.top = `${position.y}%`;
+        tile.style.left = `${position.x}%`;
+        tile.style.width = `${position.width}%`;
+        tile.style.height = `${position.height}%`;
+        tile.style.gridTemplateColumns = `repeat(${appliances.length}, minmax(0, 1fr))`;
+        this._attachLaundryHandlers(container);
+
+        appliances.forEach((item) => {
+            const button = tile.querySelector(`.laundry-appliance[data-role="${item.role}"]`);
+            if (!button) return;
+            button.dataset.controlEntity = item.control;
+
+            const statusEntity = this._getLaundryState(item.entity);
+            const status = this._normalizeLaundryStatus(statusEntity?.state);
+            const previousStatus = this._lastLaundryStatuses[item.role];
+            button.classList.remove(
+                'is-running', 'is-paused', 'is-complete', 'is-idle', 'is-unavailable', 'is-error', 'is-unknown'
+            );
+            button.classList.add(`is-${status.state}`);
+            if (status.state === 'complete' && previousStatus !== 'complete' && !this._reduceMotion) {
+                button.classList.add('is-completing');
+            } else {
+                button.classList.remove('is-completing');
+            }
+            this._lastLaundryStatuses[item.role] = status.state;
+
+            const name = statusEntity?.attributes?.friendly_name || item.fallbackName;
+            const progress = this._getLaundryProgress(item.progress);
+            const determinateProgress = status.state === 'complete' ? 100 : progress;
+            const remaining = this._getLaundryRemaining(item.remaining);
+            const progressCircle = button.querySelector('.laundry-appliance__ring-value');
+            const circumference = 2 * Math.PI * 35;
+            progressCircle.style.strokeDasharray = `${circumference}`;
+            progressCircle.style.strokeDashoffset = determinateProgress === null
+                ? `${circumference * 0.72}`
+                : `${circumference * (1 - determinateProgress / 100)}`;
+            button.classList.toggle('is-indeterminate', determinateProgress === null && status.state === 'running');
+
+            const progressLabel = determinateProgress === null
+                ? 'Progress unavailable'
+                : `${Math.round(determinateProgress)}% complete`;
+            const remainingLabel = remaining ? `, ${remaining} remaining` : '';
+            button.setAttribute('aria-label', `${name}, ${status.label}${remainingLabel}, ${progressLabel}`);
+            const progressSvg = button.querySelector('.laundry-appliance__ring');
+            progressSvg.setAttribute('aria-valuemin', '0');
+            progressSvg.setAttribute('aria-valuemax', '100');
+            progressSvg.setAttribute('aria-label', `${name} cycle progress`);
+            progressSvg.setAttribute('aria-valuetext', progressLabel);
+            if (determinateProgress === null) {
+                progressSvg.removeAttribute('aria-valuenow');
+            } else {
+                progressSvg.setAttribute('aria-valuenow', String(Math.round(determinateProgress)));
+            }
+
+            button.querySelector('.laundry-appliance__name').textContent = name;
+            button.querySelector('.laundry-appliance__status').textContent = status.label;
+            const remainingElement = button.querySelector('.laundry-appliance__remaining');
+            remainingElement.textContent = remaining ? `Time left · ${remaining}` : '';
+            remainingElement.hidden = !remaining;
+        });
+    }
+
     _attachPowerStationHandlers(container) {
         if (this._powerStationHandlersAttached) return;
         this._powerStationHandlersAttached = true;
@@ -3946,6 +4169,254 @@ class HouseCard extends HTMLElement {
               opacity: 0.5;
               color: rgba(255, 255, 255, 0.8);
           }
+
+          .laundry-layer {
+              position: absolute;
+              inset: 0;
+              z-index: 8;
+              pointer-events: none;
+          }
+          .laundry-appliances-tile {
+              position: absolute;
+              transform: translate(-50%, -50%);
+              display: grid;
+              align-items: stretch;
+              gap: 1px;
+              min-width: 0;
+              min-height: 84px;
+              padding: 6px;
+              overflow: hidden;
+              border: 1px solid rgba(255, 255, 255, 0.22);
+              border-radius: 14px;
+              background: rgba(16, 22, 28, var(--badge-opacity, 0.82));
+              box-shadow: 0 4px 10px rgba(0, 0, 0, 0.42);
+              backdrop-filter: blur(8px);
+              color: #fff;
+              pointer-events: auto;
+          }
+          .laundry-appliance {
+              position: relative;
+              display: flex;
+              min-width: 0;
+              min-height: 0;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              gap: 2px;
+              padding: 2px 4px;
+              border: 0;
+              border-radius: 9px;
+              background: transparent;
+              color: inherit;
+              font: inherit;
+              text-align: center;
+              cursor: pointer;
+              touch-action: manipulation;
+              transition: background-color 160ms ease, transform 160ms ease;
+          }
+          .laundry-appliance + .laundry-appliance {
+              border-left: 1px solid rgba(255, 255, 255, 0.18);
+              border-radius: 0;
+          }
+          .laundry-appliance:hover {
+              background: rgba(255, 255, 255, 0.08);
+              transform: translateY(-1px);
+          }
+          .laundry-appliance:focus-visible {
+              z-index: 1;
+              outline: 2px solid #fff;
+              outline-offset: -2px;
+              background: rgba(255, 255, 255, 0.1);
+          }
+          .laundry-appliance__machine {
+              position: relative;
+              display: block;
+              flex: 0 1 62%;
+              width: clamp(42px, 42%, 62px);
+              min-height: 40px;
+              max-height: 72px;
+              aspect-ratio: 0.78;
+              border: 1px solid rgba(20, 33, 42, 0.3);
+              border-radius: 8px;
+              background: linear-gradient(145deg, #f8fafb 0%, #d7e0e5 100%);
+              box-shadow: 0 3px 7px rgba(0, 0, 0, 0.28);
+          }
+          .laundry-appliance__panel {
+              position: absolute;
+              top: 6px;
+              right: 6px;
+              left: 6px;
+              display: flex;
+              height: 7px;
+              align-items: center;
+              justify-content: space-between;
+          }
+          .laundry-appliance__display {
+              width: 43%;
+              height: 5px;
+              border-radius: 2px;
+              background: #29414d;
+              box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+          }
+          .laundry-appliance__dial {
+              width: 7px;
+              height: 7px;
+              border: 1px solid #7c8b91;
+              border-radius: 50%;
+              background: #b7c2c7;
+          }
+          .laundry-appliance__door {
+              position: absolute;
+              top: 22px;
+              left: 50%;
+              display: grid;
+              width: 31px;
+              height: 31px;
+              place-items: center;
+              transform: translateX(-50%);
+              border: 3px solid #edf2f4;
+              border-radius: 50%;
+              background: #344b57;
+              box-shadow: inset 0 0 0 1px rgba(23, 38, 47, 0.6);
+          }
+          .laundry-appliance__drum {
+              position: relative;
+              width: 21px;
+              height: 21px;
+              border: 1px solid rgba(220, 237, 244, 0.48);
+              border-radius: 50%;
+              background: radial-gradient(circle at 34% 30%, #84a1ad 0 13%, #314954 58%, #1d313b 100%);
+              box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.55);
+          }
+          .laundry-appliance__drum::after {
+              position: absolute;
+              inset: 4px;
+              border: 1px solid rgba(231, 245, 249, 0.52);
+              border-radius: 50%;
+              content: "";
+          }
+          .laundry-appliance__airflow {
+              position: absolute;
+              inset: -4px;
+              border: 1px dashed rgba(255, 202, 132, 0.7);
+              border-right-color: transparent;
+              border-bottom-color: transparent;
+              border-radius: 50%;
+              opacity: 0;
+              pointer-events: none;
+          }
+          .laundry-appliance__ring {
+              position: absolute;
+              top: 50%;
+              left: 50%;
+              width: 78px;
+              height: 78px;
+              overflow: visible;
+              transform: translate(-50%, -50%);
+              pointer-events: none;
+          }
+          .laundry-appliance__ring-track,
+          .laundry-appliance__ring-value {
+              fill: none;
+              stroke-width: 2.4;
+          }
+          .laundry-appliance__ring-track {
+              stroke: rgba(255, 255, 255, 0.28);
+          }
+          .laundry-appliance__ring-value {
+              transform: rotate(-90deg);
+              transform-origin: 40px 40px;
+              stroke: #8edbe0;
+              stroke-linecap: round;
+              transition: stroke-dashoffset 500ms ease, stroke 180ms ease;
+          }
+          .laundry-appliance.is-indeterminate .laundry-appliance__ring-value {
+              stroke-dasharray: 48 220 !important;
+              animation: hcLaundryProgressSweep 2s linear infinite;
+          }
+          .laundry-appliance__name,
+          .laundry-appliance__status,
+          .laundry-appliance__remaining {
+              display: block;
+              max-width: 100%;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+          }
+          .laundry-appliance__name {
+              font-size: clamp(0.58rem, 1.8vw, 0.72rem);
+              font-weight: 700;
+              line-height: 1.15;
+          }
+          .laundry-appliance__status {
+              color: rgba(255, 255, 255, 0.86);
+              font-size: clamp(0.54rem, 1.55vw, 0.64rem);
+              line-height: 1.1;
+          }
+          .laundry-appliance__remaining {
+              color: rgba(255, 255, 255, 0.74);
+              font-size: clamp(0.5rem, 1.4vw, 0.6rem);
+              font-variant-numeric: tabular-nums;
+              line-height: 1.1;
+          }
+          .laundry-appliance.is-running .laundry-appliance__drum {
+              animation: hcLaundryWashSpin 4.8s linear infinite;
+          }
+          .laundry-appliance--dryer.is-running .laundry-appliance__drum {
+              animation-duration: 2.8s;
+          }
+          .laundry-appliance--washer.is-running .laundry-appliance__drum::after {
+              border-left-color: #b5eef0;
+              border-right-color: transparent;
+          }
+          .laundry-appliance--dryer.is-running .laundry-appliance__airflow {
+              opacity: 0.9;
+              animation: hcLaundryAirflow 3.2s linear infinite;
+          }
+          .laundry-appliance.is-paused .laundry-appliance__ring-value {
+              stroke: #f3c96b;
+          }
+          .laundry-appliance.is-complete .laundry-appliance__ring-value {
+              stroke: #8bd6a2;
+          }
+          .laundry-appliance.is-error .laundry-appliance__ring-value {
+              stroke: #f28a82;
+          }
+          .laundry-appliance.is-unavailable .laundry-appliance__ring-track,
+          .laundry-appliance.is-unknown .laundry-appliance__ring-track {
+              stroke-dasharray: 3 4;
+          }
+          .laundry-appliance.is-completing .laundry-appliance__machine {
+              animation: hcLaundryComplete 1.25s ease-out both;
+          }
+          @keyframes hcLaundryWashSpin {
+              to { transform: rotate(360deg); }
+          }
+          @keyframes hcLaundryAirflow {
+              to { transform: translateY(-2px) rotate(360deg); }
+          }
+          @keyframes hcLaundryProgressSweep {
+              to { transform: rotate(270deg); }
+          }
+          @keyframes hcLaundryComplete {
+              35% { transform: translateY(-3px) scale(1.05); filter: brightness(1.22); }
+              100% { transform: translateY(0) scale(1); filter: brightness(1); }
+          }
+          @media (max-width: 420px) {
+              .laundry-appliances-tile { padding: 4px; }
+              .laundry-appliance { padding-right: 1px; padding-left: 1px; }
+              .laundry-appliance__machine { width: 42px; }
+          }
+          @media (prefers-reduced-motion: reduce) {
+              .laundry-appliance,
+              .laundry-appliance__ring-value,
+              .laundry-appliance.is-running .laundry-appliance__drum,
+              .laundry-appliance--dryer.is-running .laundry-appliance__airflow,
+              .laundry-appliance.is-completing .laundry-appliance__machine {
+                  animation: none !important;
+                  transition: none;
+              }
+          }
         </style>
         
         <div class="card">
@@ -4005,6 +4476,7 @@ class HouseCard extends HTMLElement {
             </section>
           </div>
           <div class="power-stations-layer"></div>
+          <div class="laundry-layer"></div>
           <div class="thermostat-badges-layer"></div>
           <div class="ambient-layer">
               <div class="ambient-light blob-1"></div>
@@ -4906,6 +5378,18 @@ const EDITOR_SCHEMA = [
     { name: "thermostat_y", default: 50, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
     { name: "power_station_device_id", selector: { device: {} } },
     { name: "oukitel_integration_id", selector: { text: {} } },
+    { name: "washer_entity", selector: { entity: {} } },
+    { name: "washer_progress_entity", selector: { entity: {} } },
+    { name: "washer_remaining_entity", selector: { entity: {} } },
+    { name: "washer_control_entity", selector: { entity: {} } },
+    { name: "dryer_entity", selector: { entity: {} } },
+    { name: "dryer_progress_entity", selector: { entity: {} } },
+    { name: "dryer_remaining_entity", selector: { entity: {} } },
+    { name: "dryer_control_entity", selector: { entity: {} } },
+    { name: "laundry_tile_x", default: 72, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
+    { name: "laundry_tile_y", default: 82, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
+    { name: "laundry_tile_width", default: 50, selector: { number: { min: 20, max: 100, step: 1, mode: "slider" } } },
+    { name: "laundry_tile_height", default: 22, selector: { number: { min: 12, max: 50, step: 1, mode: "slider" } } },
     {
         type: "grid",
         name: "Visual Effects",
@@ -4964,6 +5448,18 @@ const EDITOR_LABELS = {
     thermostat_y: "Thermostat Position Y (%)",
     power_station_device_id: "Power Station Device",
     oukitel_integration_id: "Oukitel Integration Entry ID",
+    washer_entity: "Washing Machine Status Entity",
+    washer_progress_entity: "Washer Cycle Progress (%)",
+    washer_remaining_entity: "Washer Remaining Time Entity",
+    washer_control_entity: "Washer Controls Entity (optional)",
+    dryer_entity: "Dryer Status Entity",
+    dryer_progress_entity: "Dryer Cycle Progress (%)",
+    dryer_remaining_entity: "Dryer Remaining Time Entity",
+    dryer_control_entity: "Dryer Controls Entity (optional)",
+    laundry_tile_x: "Tile Position X (%)",
+    laundry_tile_y: "Tile Position Y (%)",
+    laundry_tile_width: "Tile Width (%)",
+    laundry_tile_height: "Tile Height (%)",
     moon_glow: "Moon Glow",
     sun_glow: "Sun Glow",
     sun_rays: "Sun Rays",
@@ -5298,6 +5794,17 @@ class HouseCardEditor extends HTMLElement {
         this._psSlidersContainer.className = "ps-sliders";
         powerStationContent.appendChild(this._psSlidersContainer);
         this.shadowRoot.appendChild(powerStationSection);
+
+        const { section: laundrySection, content: laundryContent } = this._createSection(
+            "Washer & Dryer Tile",
+            "Choose each appliance's status and optional progress, remaining-time, and controls entities; tap a machine to open its controls."
+        );
+        laundryContent.appendChild(this._createForm(this._getSchema([
+            "washer_entity", "washer_progress_entity", "washer_remaining_entity", "washer_control_entity",
+            "dryer_entity", "dryer_progress_entity", "dryer_remaining_entity", "dryer_control_entity",
+            "laundry_tile_x", "laundry_tile_y", "laundry_tile_width", "laundry_tile_height"
+        ])));
+        this.shadowRoot.appendChild(laundrySection);
 
         const debugGroup = EDITOR_GROUPS.find((group) => group.title === "Debug");
         const { section: debugSection, content: debugContent } = this._createSection(
