@@ -374,6 +374,12 @@ Examples:
 
 ## Changelog
 
+### v2.1.13
+- Hide a laundry appliance as soon as its status becomes offline or unavailable, showing only the machines that are online
+- Remove the laundry box entirely when every configured appliance is offline
+- Close an open appliance dialog when its machine goes offline and return focus only when a tile still exists
+- Keep the one-appliance tile compact with a capped machine drawing and a singular group label
+
 ### v2.1.12
 - Give the compact two-row appliance tile breathing room: 3px above the divider when idle and 2px for the progress bar when running
 - Hide the empty progress track on offline/unknown appliances in the narrow tile layout

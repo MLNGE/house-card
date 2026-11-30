@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.12
+ * @version 2.1.13
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2655,7 +2655,11 @@ class HouseCard extends HTMLElement {
             return { ...item, deviceId, ...this._resolveLaundryEntities(deviceId) };
         }).filter((item) => item.deviceId);
 
-        if (appliances.length === 0) {
+        const visible = appliances.filter((item) =>
+            this._normalizeLaundryStatus(this._getLaundryState(item.status)?.state).state !== 'unavailable'
+        );
+
+        if (visible.length === 0) {
             container.replaceChildren();
             this._lastLaundryConfig = null;
             this._lastLaundryStatuses = { washer: null, dryer: null };
@@ -2663,9 +2667,12 @@ class HouseCard extends HTMLElement {
             if (this._selectedLaundryRole !== null) this._closeLaundryDialog(false);
             return;
         }
-        this._lastLaundryAppliances = appliances;
+        for (const role of ['washer', 'dryer']) {
+            if (!visible.some((item) => item.role === role)) this._lastLaundryStatuses[role] = null;
+        }
+        this._lastLaundryAppliances = visible;
 
-        const configHash = JSON.stringify(appliances.map(({ role, deviceId, status, remaining, total, start, program, phase, temperature, door, energy, water, spin, name }) =>
+        const configHash = JSON.stringify(visible.map(({ role, deviceId, status, remaining, total, start, program, phase, temperature, door, energy, water, spin, name }) =>
             [role, deviceId, status, remaining, total, start, program, phase, temperature, door, energy, water, spin, name]
         ));
         let tile = container.querySelector('.laundry-appliances-tile');
@@ -2673,10 +2680,11 @@ class HouseCard extends HTMLElement {
             tile = document.createElement('div');
             tile.className = 'laundry-appliances-tile';
             tile.setAttribute('role', 'group');
-            tile.setAttribute('aria-label', 'Laundry appliances');
+            tile.setAttribute('aria-label', visible.length === 1 ? 'Laundry appliance' : 'Laundry appliances');
             const grid = document.createElement('div');
             grid.className = 'laundry-appliances-grid';
-            appliances.forEach((item) => grid.appendChild(this._createLaundryAppliance(item.role)));
+            grid.dataset.count = String(visible.length);
+            visible.forEach((item) => grid.appendChild(this._createLaundryAppliance(item.role)));
             tile.appendChild(grid);
             container.replaceChildren(tile);
             this._lastLaundryConfig = configHash;
@@ -2699,7 +2707,7 @@ class HouseCard extends HTMLElement {
         tile.style.height = `${position.height}%`;
         this._attachLaundryHandlers(container);
 
-        appliances.forEach((item) => {
+        visible.forEach((item) => {
             const button = tile.querySelector(`.laundry-appliance[data-role="${item.role}"]`);
             if (!button) return;
             button.dataset.statusEntity = item.status || '';
@@ -2760,7 +2768,7 @@ class HouseCard extends HTMLElement {
             }
         });
 
-        if (this._selectedLaundryRole !== null && !appliances.some((item) => item.role === this._selectedLaundryRole)) {
+        if (this._selectedLaundryRole !== null && !visible.some((item) => item.role === this._selectedLaundryRole)) {
             this._closeLaundryDialog(false);
         }
     }
@@ -5100,6 +5108,9 @@ class HouseCard extends HTMLElement {
                   max-width: none;
                   height: 2px;
                   margin-top: 0;
+              }
+              .laundry-appliances-grid[data-count="1"] .laundry-appliance__machine {
+                  height: min(76%, 34px);
               }
               .laundry-appliance.is-unavailable .laundry-appliance__bar,
               .laundry-appliance.is-unknown .laundry-appliance__bar {
