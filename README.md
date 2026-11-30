@@ -374,6 +374,12 @@ Examples:
 
 ## Changelog
 
+### v2.1.10
+- Replace the power-station popup's flight route with a battery-first layout: state chip, battery percentage and bar, and a remaining/charging-time caption
+- Show input and output power with spaced units and put AC, USB, and DC output states in one row
+- Stop reporting Idle, Charging, or Discharging when the flow sensors are unavailable; hide the state chip instead
+- Give the power-station popup the appliance dialog's live updates and 36px device-page link target
+
 ### v2.1.9
 - Show `left` after the remaining time so the large hero number reads unambiguously
 - Keep total time in the metrics and state only the percentage under the progress bar

@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.9
+ * @version 2.1.10
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2125,6 +2125,13 @@ class HouseCard extends HTMLElement {
         return `${raw}${state.attributes?.unit_of_measurement ? ` ${state.attributes.unit_of_measurement}` : ''}`.trim();
     }
 
+    _formatPowerStationFlowValue(value) {
+        if (!value || value === '—') return '—';
+        const text = String(value).trim();
+        if (/^[\d.,]+$/.test(text)) return `${text} W`;
+        return text.replace(/^([\d.,]+)(?=[a-zA-Z%])/, '$1 ');
+    }
+
     _formatPowerStationRemainingValue(state, fallback = '—') {
         if (!state) return fallback;
         const raw = state.state;
@@ -2166,14 +2173,20 @@ class HouseCard extends HTMLElement {
             || this._getPowerStationState(data?.entities?.ac_output_power)
             || this._getPowerStationState(data?.entities?.dc_car_output_power);
 
-        const inputValue = Number(String(inputState?.state || '').replace(/[^\d.-]/g, ''));
-        const outputValue = Number(String(outputState?.state || '').replace(/[^\d.-]/g, ''));
+        const readPower = (state) => {
+            const raw = String(state?.state ?? '').trim();
+            if (!raw || raw === 'unknown' || raw === 'unavailable') return null;
+            if (!/\d/.test(raw)) return null;
+            const value = Number(raw.replace(/[^\d.-]/g, ''));
+            return Number.isFinite(value) ? value : null;
+        };
+        const inputValue = readPower(inputState);
+        const outputValue = readPower(outputState);
 
-        if (Number.isFinite(inputValue) && Number.isFinite(outputValue)) {
+        if (inputValue !== null && outputValue !== null) {
+            if (inputValue === 0 && outputValue === 0) return 'Idle';
             if (inputValue > outputValue) return 'Charging';
             if (outputValue > inputValue) return 'Discharging';
-            if (inputValue === 0 && outputValue === 0) return 'Idle';
-            if (inputValue === outputValue) return 'Idle';
         }
 
         const entityIds = new Set(
@@ -2578,7 +2591,7 @@ class HouseCard extends HTMLElement {
         dialog.setAttribute('aria-label', `${name} details`);
         dialog.querySelector('.laundry-dialog__title').textContent = name;
 
-        const statusElement = dialog.querySelector('.laundry-dialog__status');
+        const statusElement = dialog.querySelector('.dialog-status');
         statusElement.textContent = status.label;
         statusElement.dataset.state = status.state;
 
@@ -3005,27 +3018,57 @@ class HouseCard extends HTMLElement {
         const deviceId = this._powerDialogDeviceId || data.deviceId || '';
         const title = this._getPowerStationDeviceName(deviceId) || data.title || 'Power Station';
         const status = this._getPowerStationTitle(data, data.title || 'Power Station');
-        const input = data.summary?.input || '';
-        const output = data.summary?.output || '';
+        const statusLabel = status && status !== title ? status : '';
+        const battery = data.summary?.battery || '';
+        const batteryMatch = String(battery).match(/-?\d*\.?\d+/);
+        const batteryPercent = batteryMatch ? Math.max(0, Math.min(100, Number(batteryMatch[0]))) : null;
+        const input = this._formatPowerStationFlowValue(data.summary?.input);
+        const output = this._formatPowerStationFlowValue(data.summary?.output);
         const switchText = (value) => value === 'on' ? 'On' : value === 'off' ? 'Off' : '';
+        const timeValue = statusLabel === 'Charging'
+            ? this._formatPowerStationRemainingValue(this._getPowerStationState(data.entities?.charging_time))
+            : data.summary?.remaining;
+        const timeText = timeValue && timeValue !== '—'
+            ? (statusLabel === 'Charging' ? `${timeValue} to full` : `${timeValue} remaining`)
+            : '';
+        const temperature = data.summary?.temperature && data.summary.temperature !== '—' ? data.summary.temperature : '';
+        const caption = [timeText, temperature].filter(Boolean).join(' · ');
         const rows = [
-            ['Status', status],
-            ['Battery', data.summary?.battery],
-            ['Remaining', data.summary?.remaining],
-            ['Temperature', data.summary?.temperature],
             ['AC output', switchText(this._getPowerStationState(data.entities?.ac_output)?.state)],
-            ['USB output', switchText(this._getPowerStationState(data.entities?.usb_output)?.state)]
+            ['USB output', switchText(this._getPowerStationState(data.entities?.usb_output)?.state)],
+            ['DC output', switchText(this._getPowerStationState(data.entities?.dc_output)?.state)]
         ].filter(([, value]) => value && value !== '—');
 
-        const infoKey = [title, input, output, ...rows.flat(), deviceId].join('|');
+        const infoKey = [title, statusLabel, battery, batteryPercent, input, output, caption, ...rows.flat(), deviceId].join('|');
         if (dialog.dataset.infoKey === infoKey) return;
         dialog.dataset.infoKey = infoKey;
 
         dialog.setAttribute('aria-label', `${title} details`);
         dialog.querySelector('.power-dialog__title').textContent = title;
-        dialog.querySelector('.power-dialog__input').textContent = input || '—';
-        dialog.querySelector('.power-dialog__output').textContent = output || '—';
-        dialog.querySelector('.aircraft-dialog__route-arrow').hidden = !(input && output);
+
+        const statusElement = dialog.querySelector('.power-dialog__status');
+        statusElement.textContent = statusLabel;
+        statusElement.hidden = !statusLabel;
+        statusElement.dataset.state = statusLabel.toLowerCase();
+
+        dialog.querySelector('.power-dialog__battery').textContent = battery && battery !== '—' ? battery : '—';
+        dialog.querySelector('.power-dialog__caption').textContent = caption;
+        const meter = dialog.querySelector('.power-dialog__battery-meter');
+        const fill = dialog.querySelector('.power-dialog__battery-fill');
+        meter.hidden = batteryPercent === null;
+        if (batteryPercent === null) {
+            fill.style.width = '0%';
+            meter.removeAttribute('aria-valuenow');
+            meter.removeAttribute('aria-valuetext');
+        } else {
+            const percent = Math.round(batteryPercent);
+            fill.style.width = `${percent}%`;
+            meter.setAttribute('aria-valuenow', String(percent));
+            meter.setAttribute('aria-valuetext', `${percent}%`);
+        }
+
+        dialog.querySelector('.power-dialog__input').textContent = input;
+        dialog.querySelector('.power-dialog__output').textContent = output;
 
         const metrics = dialog.querySelector('.power-dialog__metrics');
         metrics.replaceChildren(...rows.map(([label, value]) => {
@@ -4128,9 +4171,92 @@ class HouseCard extends HTMLElement {
               text-decoration: underline;
               text-underline-offset: 3px;
           }
-          .power-dialog__metrics {
-              grid-template-columns: repeat(3, minmax(0, 1fr));
+          .power-dialog {
               gap: 10px;
+          }
+          .power-dialog__hero {
+              display: grid;
+              gap: 6px;
+          }
+          .power-dialog__summary {
+              display: flex;
+              align-items: baseline;
+              justify-content: space-between;
+              gap: 12px;
+          }
+          .power-dialog__battery {
+              margin-left: auto;
+              color: #ffffff;
+              font-size: 1.55rem;
+              font-weight: 700;
+              font-variant-numeric: tabular-nums;
+              line-height: 1.1;
+          }
+          .power-dialog__battery-meter {
+              height: 5px;
+              border-radius: 999px;
+              background: rgba(255, 255, 255, 0.14);
+              overflow: hidden;
+          }
+          .power-dialog__battery-meter[hidden] {
+              display: none;
+          }
+          .power-dialog__battery-fill {
+              display: block;
+              width: 0;
+              height: 100%;
+              border-radius: inherit;
+              background: linear-gradient(90deg, #22c55e 0%, #4ade80 100%);
+              transition: width 240ms ease-out;
+          }
+          .power-dialog__caption {
+              margin: 0;
+              color: rgba(224, 242, 254, 0.78);
+              font-size: 0.72rem;
+              font-variant-numeric: tabular-nums;
+          }
+          .power-dialog__flow {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 10px;
+          }
+          .power-dialog__flow-item {
+              display: grid;
+              gap: 4px;
+              min-width: 0;
+          }
+          .power-dialog__flow-item span {
+              color: rgba(224, 242, 254, 0.78);
+              font-size: 0.72rem;
+          }
+          .power-dialog__flow-item strong {
+              font-size: 1.05rem;
+              font-weight: 700;
+              font-variant-numeric: tabular-nums;
+              line-height: 1.2;
+              overflow-wrap: anywhere;
+          }
+          .power-dialog__input {
+              color: #4ade80;
+          }
+          .power-dialog__output {
+              color: #f87171;
+          }
+          .power-dialog__metrics {
+              grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+              gap: 10px;
+          }
+          .power-dialog__metrics .aircraft-dialog__row span {
+              font-size: 0.72rem;
+              overflow-wrap: anywhere;
+          }
+          .power-dialog__metrics .aircraft-dialog__row b {
+              font-size: 0.82rem;
+          }
+          .power-dialog__open {
+              box-sizing: border-box;
+              min-height: 36px;
+              padding: 6px 0;
           }
           .laundry-dialog__hero {
               display: grid;
@@ -4142,7 +4268,7 @@ class HouseCard extends HTMLElement {
               justify-content: space-between;
               gap: 12px;
           }
-          .laundry-dialog__status {
+          .dialog-status {
               display: inline-flex;
               align-items: center;
               gap: 6px;
@@ -4154,26 +4280,37 @@ class HouseCard extends HTMLElement {
               font-size: 0.7rem;
               font-weight: 650;
           }
-          .laundry-dialog__status::before {
+          .dialog-status[hidden] {
+              display: none;
+          }
+          .dialog-status::before {
               content: "";
               width: 6px;
               height: 6px;
               border-radius: 50%;
               background: currentColor;
           }
-          .laundry-dialog__status[data-state="running"] {
+          .dialog-status[data-state="running"] {
               background: rgba(125, 211, 252, 0.14);
               color: #7dd3fc;
           }
-          .laundry-dialog__status[data-state="paused"] {
-              background: rgba(251, 191, 36, 0.14);
-              color: #fbbf24;
-          }
-          .laundry-dialog__status[data-state="complete"] {
+          .dialog-status[data-state="charging"] {
               background: rgba(74, 222, 128, 0.14);
               color: #4ade80;
           }
-          .laundry-dialog__status[data-state="error"] {
+          .dialog-status[data-state="discharging"] {
+              background: rgba(251, 191, 36, 0.14);
+              color: #fbbf24;
+          }
+          .dialog-status[data-state="paused"] {
+              background: rgba(251, 191, 36, 0.14);
+              color: #fbbf24;
+          }
+          .dialog-status[data-state="complete"] {
+              background: rgba(74, 222, 128, 0.14);
+              color: #4ade80;
+          }
+          .dialog-status[data-state="error"] {
               background: rgba(248, 113, 113, 0.14);
               color: #f87171;
           }
@@ -4260,7 +4397,8 @@ class HouseCard extends HTMLElement {
           @media (prefers-reduced-motion: reduce) {
               .aircraft-target__button,
               .aircraft-target__button svg,
-              .laundry-dialog__progress-fill {
+              .laundry-dialog__progress-fill,
+              .power-dialog__battery-fill {
                   transition: none;
               }
           }
@@ -4982,7 +5120,7 @@ class HouseCard extends HTMLElement {
               </div>
               <div class="laundry-dialog__hero" aria-live="polite">
                 <div class="laundry-dialog__summary">
-                  <span class="laundry-dialog__status"></span>
+                  <span class="dialog-status"></span>
                   <span class="laundry-dialog__remaining-group" hidden>
                     <strong class="laundry-dialog__remaining"></strong>
                     <small class="laundry-dialog__remaining-left">left</small>
@@ -5009,17 +5147,24 @@ class HouseCard extends HTMLElement {
                   </svg>
                 </button>
               </div>
-              <div class="aircraft-dialog__route-line" role="group" aria-label="Power flow">
-                <div class="aircraft-dialog__endpoint">
-                  <span class="power-dialog__input"></span>
-                  <small class="aircraft-dialog__airport-code">Input</small>
+              <div class="power-dialog__hero" aria-live="polite">
+                <div class="power-dialog__summary">
+                  <span class="dialog-status power-dialog__status" hidden></span>
+                  <strong class="power-dialog__battery"></strong>
                 </div>
-                <svg class="aircraft-dialog__route-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M4 11h12.17l-5.59-5.59L12 4l8 8-8 8-1.41-1.41L16.17 13H4z"></path>
-                </svg>
-                <div class="aircraft-dialog__endpoint">
-                  <span class="power-dialog__output"></span>
-                  <small class="aircraft-dialog__airport-code">Output</small>
+                <div class="power-dialog__battery-meter" role="progressbar" aria-label="Battery level" aria-valuemin="0" aria-valuemax="100">
+                  <span class="power-dialog__battery-fill"></span>
+                </div>
+                <p class="power-dialog__caption"></p>
+              </div>
+              <div class="power-dialog__flow">
+                <div class="power-dialog__flow-item">
+                  <span>Input</span>
+                  <strong class="power-dialog__input"></strong>
+                </div>
+                <div class="power-dialog__flow-item">
+                  <span>Output</span>
+                  <strong class="power-dialog__output"></strong>
                 </div>
               </div>
               <div class="aircraft-dialog__metrics power-dialog__metrics"></div>
