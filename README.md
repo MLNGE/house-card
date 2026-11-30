@@ -372,6 +372,12 @@ Examples:
 
 ## Changelog
 
+### v2.1.7
+- Fix clicking the power-station tile immediately closing its dialog
+- Make the power-station dialog behave like the flight dialogs: click the tile again to close, focus returns to the tile, and `aria-expanded` tracks the state
+- Make the power-station tile keyboard accessible with Enter and Space to open, Escape to close, and a visible focus ring
+- Keep long-press opening the power menu instead of the dialog
+
 ### v2.1.6
 - Open power-station details in the same dialog box as flights and appliances when the tile is clicked
 - Show input and output power, status, battery, remaining time, temperature, and AC/USB output state
