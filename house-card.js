@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.10
+ * @version 2.1.0
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -72,6 +72,13 @@ const POWER_STATION_SUFFIXES = [
     { suffix: "total_input_power", domain: "sensor", label: "Total Input", icon: "mdi:transmission-tower-import" },
     { suffix: "total_output_power", domain: "sensor", label: "Total Output", icon: "mdi:transmission-tower-export" }
 ];
+
+const LAUNDRY_ENTITY_SUFFIXES = {
+    status: 'machine_status',
+    remaining: 'remaining_time_of_selected_program',
+    total: 'selected_program_total_time',
+    start: 'start'
+};
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // HOUSE CARD CLASS
@@ -237,14 +244,8 @@ class HouseCard extends HTMLElement {
         power_station_y: 84,
         power_station_width: 34,
         power_station_height: 18,
-        washer_entity: null,
-        washer_progress_entity: null,
-        washer_remaining_entity: null,
-        washer_control_entity: null,
-        dryer_entity: null,
-        dryer_progress_entity: null,
-        dryer_remaining_entity: null,
-        dryer_control_entity: null,
+        washer_device_id: null,
+        dryer_device_id: null,
         laundry_tile_x: 72,
         laundry_tile_y: 82,
         laundry_tile_width: 50,
@@ -319,12 +320,15 @@ class HouseCard extends HTMLElement {
             if (incomingConfig.image_path !== undefined && typeof incomingConfig.image_path !== 'string') {
                 normalizedConfig.image_path = defaults.image_path;
             }
-            if (normalizedConfig.power_station_device_id && typeof normalizedConfig.power_station_device_id === 'object') {
-                normalizedConfig.power_station_device_id = normalizedConfig.power_station_device_id.device_id || normalizedConfig.power_station_device_id.id || null;
-            }
-            if (typeof normalizedConfig.power_station_device_id === 'string' && normalizedConfig.power_station_device_id.trim().startsWith('<')) {
-                normalizedConfig.power_station_device_id = null;
-            }
+            ['power_station_device_id', 'washer_device_id', 'dryer_device_id'].forEach((key) => {
+                const value = normalizedConfig[key];
+                if (value && typeof value === 'object') {
+                    normalizedConfig[key] = value.device_id || value.id || null;
+                }
+                if (typeof normalizedConfig[key] === 'string' && normalizedConfig[key].trim().startsWith('<')) {
+                    normalizedConfig[key] = null;
+                }
+            });
             if (!normalizedConfig.image_path && normalizedConfig.image) {
                 normalizedConfig.image_path = normalizedConfig.image;
             }
@@ -528,21 +532,22 @@ class HouseCard extends HTMLElement {
         ['wind_speed_entity', this._config.wind_speed_entity],
         ['wind_direction_entity', this._config.wind_direction_entity],
         ['aurora_entity', this._config.aurora_entity],
-        ['aircraft_entity', this._config.aircraft_entity],
-        ['washer_entity', this._config.washer_entity],
-        ['washer_progress_entity', this._config.washer_progress_entity],
-        ['washer_remaining_entity', this._config.washer_remaining_entity],
-        ['washer_control_entity', this._config.washer_control_entity],
-        ['dryer_entity', this._config.dryer_entity],
-        ['dryer_progress_entity', this._config.dryer_progress_entity],
-        ['dryer_remaining_entity', this._config.dryer_remaining_entity],
-        ['dryer_control_entity', this._config.dryer_control_entity]
+        ['aircraft_entity', this._config.aircraft_entity]
       ];
       candidates.forEach(([key, entityId]) => {
         if (!entityId || this._hass.states[entityId]) return;
         if (this._warnedEntities.has(entityId)) return;
         this._warnedEntities.add(entityId);
         console.warn(`house-card: ${key} "${entityId}" was not found in Home Assistant.`);
+      });
+
+      [['washer_device_id', this._config.washer_device_id], ['dryer_device_id', this._config.dryer_device_id]].forEach(([key, deviceId]) => {
+        if (!deviceId || typeof deviceId !== 'string') return;
+        if (this._resolveLaundryEntities(deviceId).status) return;
+        const warnKey = `laundry:${key}:${deviceId}`;
+        if (this._warnedEntities.has(warnKey)) return;
+        this._warnedEntities.add(warnKey);
+        console.warn(`house-card: ${key} "${deviceId}" has no ConnectLife machine status entity.`);
       });
     }
 
@@ -2329,7 +2334,7 @@ class HouseCard extends HTMLElement {
         }
         if (/\b(error|fault|failure)\b/.test(value)) return { state: 'error', label: 'Error' };
         if (/\b(paused|pause|suspended|suspend)\b/.test(value)) return { state: 'paused', label: 'Paused' };
-        if (/\b(done|finished|complete|completed)\b/.test(value)) return { state: 'complete', label: 'Complete' };
+        if (/\b(done|finished|complete|completed|end)\b/.test(value)) return { state: 'complete', label: 'Complete' };
         if (/\b(on|idle|off|standby|ready|stopped)\b/.test(value)) return { state: 'idle', label: 'Idle' };
         if (/\b(run|running|wash|washing|rinse|rinsing|spin|spinning|dry|drying|working|process|cycle)\b/.test(value)) {
             return { state: 'running', label: 'Running' };
@@ -2340,11 +2345,47 @@ class HouseCard extends HTMLElement {
         };
     }
 
-    _getLaundryProgress(entityId) {
+    _getLaundryDeviceEntityIds(deviceId) {
+        if (!deviceId || !this._hass?.entities || !this._hass?.states) return [];
+        return Object.keys(this._hass.states).filter((entityId) => this._hass.entities[entityId]?.device_id === deviceId);
+    }
+
+    _findLaundryEntityId(entityIds, suffix, domain) {
+        const suffixToken = `_${suffix}`;
+        return entityIds.find((entityId) => {
+            const [entityDomain, objectId] = entityId.split('.');
+            return entityDomain === domain && objectId.endsWith(suffixToken);
+        }) || null;
+    }
+
+    _getLaundryDeviceName(deviceId) {
+        const device = deviceId ? this._hass?.devices?.[deviceId] : null;
+        return device?.name_by_user || device?.name || null;
+    }
+
+    _resolveLaundryEntities(deviceId) {
+        const entityIds = this._getLaundryDeviceEntityIds(deviceId);
+        return {
+            status: this._findLaundryEntityId(entityIds, LAUNDRY_ENTITY_SUFFIXES.status, 'sensor'),
+            remaining: this._findLaundryEntityId(entityIds, LAUNDRY_ENTITY_SUFFIXES.remaining, 'sensor'),
+            total: this._findLaundryEntityId(entityIds, LAUNDRY_ENTITY_SUFFIXES.total, 'sensor'),
+            start: this._findLaundryEntityId(entityIds, LAUNDRY_ENTITY_SUFFIXES.start, 'button'),
+            name: this._getLaundryDeviceName(deviceId)
+        };
+    }
+
+    _getLaundryNumericState(entityId) {
         const state = this._getLaundryState(entityId);
         if (!state || state.state === 'unknown' || state.state === 'unavailable') return null;
-        const progress = Number(state.state);
-        return Number.isFinite(progress) && progress >= 0 && progress <= 100 ? progress : null;
+        const value = Number(state.state);
+        return Number.isFinite(value) ? value : null;
+    }
+
+    _getLaundryProgress(remainingEntityId, totalEntityId) {
+        const remaining = this._getLaundryNumericState(remainingEntityId);
+        const total = this._getLaundryNumericState(totalEntityId);
+        if (remaining === null || total === null || total <= 0) return null;
+        return Math.min(100, Math.max(0, (1 - remaining / total) * 100));
     }
 
     _getLaundryRemaining(entityId) {
@@ -2357,12 +2398,11 @@ class HouseCard extends HTMLElement {
         return Number.isFinite(Number(value)) ? `${value} min` : value;
     }
 
-    _createLaundryAppliance(role, entityId) {
+    _createLaundryAppliance(role) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = `laundry-appliance laundry-appliance--${role}`;
         button.dataset.role = role;
-        button.dataset.statusEntity = entityId;
         button.innerHTML = `
             <span class="laundry-appliance__machine" aria-hidden="true">
                 <span class="laundry-appliance__panel">
@@ -2404,29 +2444,12 @@ class HouseCard extends HTMLElement {
         if (!container) return;
 
         const appliances = [
-            {
-                role: 'washer',
-                entity: this._config.washer_entity,
-                progress: this._config.washer_progress_entity,
-                remaining: this._config.washer_remaining_entity,
-                control: this._config.washer_control_entity,
-                fallbackName: 'Washing machine'
-            },
-            {
-                role: 'dryer',
-                entity: this._config.dryer_entity,
-                progress: this._config.dryer_progress_entity,
-                remaining: this._config.dryer_remaining_entity,
-                control: this._config.dryer_control_entity,
-                fallbackName: 'Dryer'
-            }
-        ].map((item) => ({
-            ...item,
-            entity: typeof item.entity === 'string' ? item.entity.trim() : '',
-            progress: typeof item.progress === 'string' ? item.progress.trim() : '',
-            remaining: typeof item.remaining === 'string' ? item.remaining.trim() : '',
-            control: typeof item.control === 'string' ? item.control.trim() : ''
-        })).filter((item) => item.entity);
+            { role: 'washer', deviceId: this._config.washer_device_id, fallbackName: 'Washing machine' },
+            { role: 'dryer', deviceId: this._config.dryer_device_id, fallbackName: 'Dryer' }
+        ].map((item) => {
+            const deviceId = typeof item.deviceId === 'string' ? item.deviceId.trim() : '';
+            return { ...item, deviceId, ...this._resolveLaundryEntities(deviceId) };
+        }).filter((item) => item.deviceId);
 
         if (appliances.length === 0) {
             container.replaceChildren();
@@ -2435,8 +2458,8 @@ class HouseCard extends HTMLElement {
             return;
         }
 
-        const configHash = JSON.stringify(appliances.map(({ role, entity, progress, remaining, control }) =>
-            [role, entity, progress, remaining, control]
+        const configHash = JSON.stringify(appliances.map(({ role, deviceId, status, remaining, total, start, name }) =>
+            [role, deviceId, status, remaining, total, start, name]
         ));
         let tile = container.querySelector('.laundry-appliances-tile');
         if (this._lastLaundryConfig !== configHash || !tile) {
@@ -2444,7 +2467,7 @@ class HouseCard extends HTMLElement {
             tile.className = 'laundry-appliances-tile';
             tile.setAttribute('role', 'group');
             tile.setAttribute('aria-label', 'Laundry appliances');
-            appliances.forEach((item) => tile.appendChild(this._createLaundryAppliance(item.role, item.entity)));
+            appliances.forEach((item) => tile.appendChild(this._createLaundryAppliance(item.role)));
             container.replaceChildren(tile);
             this._lastLaundryConfig = configHash;
         }
@@ -2470,9 +2493,10 @@ class HouseCard extends HTMLElement {
         appliances.forEach((item) => {
             const button = tile.querySelector(`.laundry-appliance[data-role="${item.role}"]`);
             if (!button) return;
-            button.dataset.controlEntity = item.control;
+            button.dataset.statusEntity = item.status || '';
+            button.dataset.controlEntity = item.start || '';
 
-            const statusEntity = this._getLaundryState(item.entity);
+            const statusEntity = this._getLaundryState(item.status);
             const status = this._normalizeLaundryStatus(statusEntity?.state);
             const previousStatus = this._lastLaundryStatuses[item.role];
             button.classList.remove(
@@ -2486,10 +2510,11 @@ class HouseCard extends HTMLElement {
             }
             this._lastLaundryStatuses[item.role] = status.state;
 
-            const name = statusEntity?.attributes?.friendly_name || item.fallbackName;
-            const progress = this._getLaundryProgress(item.progress);
+            const name = item.name || statusEntity?.attributes?.friendly_name || item.fallbackName;
+            const activeCycle = status.state === 'running' || status.state === 'paused';
+            const progress = activeCycle ? this._getLaundryProgress(item.remaining, item.total) : null;
             const determinateProgress = status.state === 'complete' ? 100 : progress;
-            const remaining = this._getLaundryRemaining(item.remaining);
+            const remaining = activeCycle ? this._getLaundryRemaining(item.remaining) : '';
             const progressCircle = button.querySelector('.laundry-appliance__ring-value');
             const circumference = 2 * Math.PI * 35;
             const indeterminate = determinateProgress === null && status.state === 'running';
@@ -2500,7 +2525,7 @@ class HouseCard extends HTMLElement {
             button.classList.toggle('is-indeterminate', indeterminate);
 
             const progressLabel = determinateProgress === null
-                ? 'Progress unavailable'
+                ? (activeCycle ? 'Progress unavailable' : 'No active cycle')
                 : `${Math.round(determinateProgress)}% complete`;
             const remainingLabel = remaining ? `, ${remaining} remaining` : '';
             button.setAttribute('aria-label', `${name}, ${status.label}${remainingLabel}, ${progressLabel}`);
@@ -5387,14 +5412,8 @@ const EDITOR_SCHEMA = [
     { name: "thermostat_y", default: 50, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
     { name: "power_station_device_id", selector: { device: {} } },
     { name: "oukitel_integration_id", selector: { text: {} } },
-    { name: "washer_entity", selector: { entity: {} } },
-    { name: "washer_progress_entity", selector: { entity: {} } },
-    { name: "washer_remaining_entity", selector: { entity: {} } },
-    { name: "washer_control_entity", selector: { entity: {} } },
-    { name: "dryer_entity", selector: { entity: {} } },
-    { name: "dryer_progress_entity", selector: { entity: {} } },
-    { name: "dryer_remaining_entity", selector: { entity: {} } },
-    { name: "dryer_control_entity", selector: { entity: {} } },
+    { name: "washer_device_id", selector: { device: { integration: "connectlife" } } },
+    { name: "dryer_device_id", selector: { device: { integration: "connectlife" } } },
     {
         type: "grid",
         name: "Visual Effects",
@@ -5453,14 +5472,8 @@ const EDITOR_LABELS = {
     thermostat_y: "Thermostat Position Y (%)",
     power_station_device_id: "Power Station Device",
     oukitel_integration_id: "Oukitel Integration Entry ID",
-    washer_entity: "Washing Machine Status Entity",
-    washer_progress_entity: "Washer Cycle Progress (%)",
-    washer_remaining_entity: "Washer Remaining Time Entity",
-    washer_control_entity: "Washer Controls Entity (optional)",
-    dryer_entity: "Dryer Status Entity",
-    dryer_progress_entity: "Dryer Cycle Progress (%)",
-    dryer_remaining_entity: "Dryer Remaining Time Entity",
-    dryer_control_entity: "Dryer Controls Entity (optional)",
+    washer_device_id: "Washing Machine Device",
+    dryer_device_id: "Dryer Device",
     moon_glow: "Moon Glow",
     sun_glow: "Sun Glow",
     sun_rays: "Sun Rays",
@@ -5811,11 +5824,10 @@ class HouseCardEditor extends HTMLElement {
 
         const { section: laundrySection, content: laundryContent } = this._createSection(
             "Washer & Dryer Tile",
-            "Choose each appliance's status and optional progress, remaining-time, and controls entities, then set the tile's size and position on the background."
+            "Select the ConnectLife washer and dryer devices; status, remaining time, cycle progress, and controls are discovered automatically. Then set the tile's size and position."
         );
         laundryContent.appendChild(this._createForm(this._getSchema([
-            "washer_entity", "washer_progress_entity", "washer_remaining_entity", "washer_control_entity",
-            "dryer_entity", "dryer_progress_entity", "dryer_remaining_entity", "dryer_control_entity"
+            "washer_device_id", "dryer_device_id"
         ])));
         this._laundrySlidersContainer = document.createElement("div");
         this._laundrySlidersContainer.className = "ps-sliders";

@@ -28,7 +28,7 @@ The card is configured as a custom Lovelace card and used within a Home Assistan
 - Supports sensor badges, weather effects, interactive lights and navigation hotspots, a thermostat badge, and a configurable power-station tile.
 - Entity-backed UI updates from Home Assistant state; tile and badge configuration is exposed through the visual editor where supported.
 - Weather animation effects respect the user's reduced-motion preference.
-- ConnectLife appliance entities and their state/attribute schema have not yet been confirmed; the washer/dryer feature should use explicitly configured entities unless discovery is verified.
+- ConnectLife washer and dryer entities are discovered from the selected device using the confirmed ConnectLife schema: machine status, remaining time, total program time, and start button.
 
 ## Evidence on Hand
 

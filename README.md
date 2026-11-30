@@ -22,7 +22,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 | 💡 **Interactive Lights** | Click windows to toggle lights with realistic glow effects |
 | 🔗 **Navigation Hotspots** | Clickable areas to navigate between HA views |
 | 🔋 **Power Station Tile** | Live stats tile with long-press menu to toggle AC/USB output switches |
-| 🧺 **ConnectLife Washer & Dryer Tile** | Side-by-side appliance visuals with state-driven motion, cycle progress, remaining time, and More Info controls |
+| 🧺 **ConnectLife Washer & Dryer Tile** | Pick the washer and dryer devices; status, cycle progress, remaining time, and controls are discovered automatically |
 | ⏱️ **Quick Countdown Presets** | Long-press a switch to set its countdown to 15, 30, or 45 minutes |
 
 ## Features
@@ -43,7 +43,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 - 🖼️ **Seasonal Images** - Automatic day/night and seasonal background changes
 - 🎄 **Christmas Mode** - Special images from Dec 14 - Jan 14
 - 🔋 **Power Station Tile** - Live stats overlay with long-press context menu to toggle AC output and USB output switches
-- 🧺 **ConnectLife Washer & Dryer Tile** - Show the washer and dryer side by side; drum and airflow animations follow their states, with a cycle-progress ring and remaining time when configured. The ring uses only a valid 0-100 progress value (or shows an indeterminate sweep while running). Tapping opens the configured controls entity's More Info dialog, falling back to the status entity.
+- 🧺 **ConnectLife Washer & Dryer Tile** - Pick the washer and dryer from the ConnectLife devices dropdown; the card discovers their status, remaining time, cycle progress, and start button. Drum and airflow animations follow their states, and the progress ring is derived from remaining and total program time, showing an indeterminate sweep while running without time data. Tapping opens the start button's More Info dialog.
 - ⏱️ **Quick Countdown Presets** - Set a switch countdown to 15, 30, or 45 minutes with one tap
 
 ## Required Integrations
@@ -157,17 +157,13 @@ power_station_width: 34   # Width %
 power_station_height: 18  # Height %
 
 # --- Washer & Dryer Tile (ConnectLife) ---
-# Select each appliance's status entity. Optional progress entities should report 0-100%.
-# Remaining-time entities display their state and unit (numeric values without a unit are shown as minutes).
-# Tap an appliance to open its controls entity's More Info dialog, or its status entity if unset.
-# washer_entity: sensor.your_washer_status
-# washer_progress_entity: sensor.your_washer_progress
-# washer_remaining_entity: sensor.your_washer_remaining_time
-# washer_control_entity: button.your_washer_controls
-# dryer_entity: sensor.your_dryer_status
-# dryer_progress_entity: sensor.your_dryer_progress
-# dryer_remaining_entity: sensor.your_dryer_remaining_time
-# dryer_control_entity: button.your_dryer_controls
+# Select the washer and dryer in the visual editor, or set their device IDs here.
+# The card discovers each appliance's machine status, remaining time, total program
+# time, and start button from the selected device's ConnectLife entities.
+# Cycle progress is derived from remaining time / total program time while a cycle runs.
+# Tap an appliance to open its start button's More Info dialog.
+# washer_device_id: <connectlife washer device id>
+# dryer_device_id: <connectlife dryer device id>
 laundry_tile_x: 72       # Horizontal position % (0 = left, 100 = right)
 laundry_tile_y: 82       # Vertical position % (0 = top, 100 = bottom)
 laundry_tile_width: 50   # Width % (20-100)
@@ -374,6 +370,12 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.1.0
+- Replace the washer and dryer entity pickers with ConnectLife device selectors; status, remaining time, total program time, and the start button are discovered from the selected devices
+- Derive cycle progress from remaining and total program time while a cycle runs
+- Show remaining time only during an active cycle and treat an `end` status as complete
+- Note: `washer_device_id` and `dryer_device_id` replace the previous `washer_*` and `dryer_*` entity options
 
 ### v2.0.10
 - Give the washer and dryer tile its own visual-editor section with position and size sliders matching the power-station tile
