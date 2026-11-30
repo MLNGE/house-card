@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.0.9
+ * @version 2.0.10
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -528,7 +528,15 @@ class HouseCard extends HTMLElement {
         ['wind_speed_entity', this._config.wind_speed_entity],
         ['wind_direction_entity', this._config.wind_direction_entity],
         ['aurora_entity', this._config.aurora_entity],
-        ['aircraft_entity', this._config.aircraft_entity]
+        ['aircraft_entity', this._config.aircraft_entity],
+        ['washer_entity', this._config.washer_entity],
+        ['washer_progress_entity', this._config.washer_progress_entity],
+        ['washer_remaining_entity', this._config.washer_remaining_entity],
+        ['washer_control_entity', this._config.washer_control_entity],
+        ['dryer_entity', this._config.dryer_entity],
+        ['dryer_progress_entity', this._config.dryer_progress_entity],
+        ['dryer_remaining_entity', this._config.dryer_remaining_entity],
+        ['dryer_control_entity', this._config.dryer_control_entity]
       ];
       candidates.forEach(([key, entityId]) => {
         if (!entityId || this._hass.states[entityId]) return;
@@ -2484,11 +2492,12 @@ class HouseCard extends HTMLElement {
             const remaining = this._getLaundryRemaining(item.remaining);
             const progressCircle = button.querySelector('.laundry-appliance__ring-value');
             const circumference = 2 * Math.PI * 35;
+            const indeterminate = determinateProgress === null && status.state === 'running';
             progressCircle.style.strokeDasharray = `${circumference}`;
             progressCircle.style.strokeDashoffset = determinateProgress === null
-                ? `${circumference * 0.72}`
+                ? `${circumference}`
                 : `${circumference * (1 - determinateProgress / 100)}`;
-            button.classList.toggle('is-indeterminate', determinateProgress === null && status.state === 'running');
+            button.classList.toggle('is-indeterminate', indeterminate);
 
             const progressLabel = determinateProgress === null
                 ? 'Progress unavailable'
@@ -3600,6 +3609,7 @@ class HouseCard extends HTMLElement {
           .card.no-backdrop-blur .badge,
           .card.no-backdrop-blur .thermostat-badge,
           .card.no-backdrop-blur .power-station-tile,
+          .card.no-backdrop-blur .laundry-appliances-tile,
           .card.no-backdrop-blur .aircraft-dialog {
               backdrop-filter: none;
               -webkit-backdrop-filter: none;
@@ -4183,7 +4193,6 @@ class HouseCard extends HTMLElement {
               align-items: stretch;
               gap: 1px;
               min-width: 0;
-              min-height: 84px;
               padding: 6px;
               overflow: hidden;
               border: 1px solid rgba(255, 255, 255, 0.22);
@@ -5386,10 +5395,6 @@ const EDITOR_SCHEMA = [
     { name: "dryer_progress_entity", selector: { entity: {} } },
     { name: "dryer_remaining_entity", selector: { entity: {} } },
     { name: "dryer_control_entity", selector: { entity: {} } },
-    { name: "laundry_tile_x", default: 72, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
-    { name: "laundry_tile_y", default: 82, selector: { number: { min: 0, max: 100, step: 1, mode: "slider" } } },
-    { name: "laundry_tile_width", default: 50, selector: { number: { min: 20, max: 100, step: 1, mode: "slider" } } },
-    { name: "laundry_tile_height", default: 22, selector: { number: { min: 12, max: 50, step: 1, mode: "slider" } } },
     {
         type: "grid",
         name: "Visual Effects",
@@ -5456,10 +5461,6 @@ const EDITOR_LABELS = {
     dryer_progress_entity: "Dryer Cycle Progress (%)",
     dryer_remaining_entity: "Dryer Remaining Time Entity",
     dryer_control_entity: "Dryer Controls Entity (optional)",
-    laundry_tile_x: "Tile Position X (%)",
-    laundry_tile_y: "Tile Position Y (%)",
-    laundry_tile_width: "Tile Width (%)",
-    laundry_tile_height: "Tile Height (%)",
     moon_glow: "Moon Glow",
     sun_glow: "Sun Glow",
     sun_rays: "Sun Rays",
@@ -5531,6 +5532,7 @@ class HouseCardEditor extends HTMLElement {
         this._hass = null;
         this._forms = [];
         this._psSlidersContainer = null;
+        this._laundrySlidersContainer = null;
     }
 
     setConfig(config) {
@@ -5553,16 +5555,10 @@ class HouseCardEditor extends HTMLElement {
         }));
     }
 
-    _renderPsSliders() {
-        const fields = [
-            { key: "power_station_x", label: "Position X (%)", min: 0, max: 100, step: 1, def: 26 },
-            { key: "power_station_y", label: "Position Y (%)", min: 0, max: 100, step: 1, def: 84 },
-            { key: "power_station_width", label: "Width (%)", min: 10, max: 100, step: 1, def: 34 },
-            { key: "power_station_height", label: "Height (%)", min: 8, max: 40, step: 1, def: 18 }
-        ];
-        if (!this._psSlidersContainer) return;
+    _renderSliderGroup(container, fields) {
+        if (!container) return;
 
-        this._psSlidersContainer.replaceChildren();
+        container.replaceChildren();
         fields.forEach((field) => {
             const value = this._config[field.key] ?? field.def;
             const row = document.createElement("div");
@@ -5596,8 +5592,26 @@ class HouseCardEditor extends HTMLElement {
             });
 
             row.append(label, input, output);
-            this._psSlidersContainer.appendChild(row);
+            container.appendChild(row);
         });
+    }
+
+    _renderPsSliders() {
+        this._renderSliderGroup(this._psSlidersContainer, [
+            { key: "power_station_x", label: "Position X (%)", min: 0, max: 100, step: 1, def: 26 },
+            { key: "power_station_y", label: "Position Y (%)", min: 0, max: 100, step: 1, def: 84 },
+            { key: "power_station_width", label: "Width (%)", min: 10, max: 100, step: 1, def: 34 },
+            { key: "power_station_height", label: "Height (%)", min: 8, max: 40, step: 1, def: 18 }
+        ]);
+    }
+
+    _renderLaundrySliders() {
+        this._renderSliderGroup(this._laundrySlidersContainer, [
+            { key: "laundry_tile_x", label: "Position X (%)", min: 0, max: 100, step: 1, def: 72 },
+            { key: "laundry_tile_y", label: "Position Y (%)", min: 0, max: 100, step: 1, def: 82 },
+            { key: "laundry_tile_width", label: "Width (%)", min: 20, max: 100, step: 1, def: 50 },
+            { key: "laundry_tile_height", label: "Height (%)", min: 12, max: 50, step: 1, def: 22 }
+        ]);
     }
 
     _getSchema(fields) {
@@ -5797,13 +5811,15 @@ class HouseCardEditor extends HTMLElement {
 
         const { section: laundrySection, content: laundryContent } = this._createSection(
             "Washer & Dryer Tile",
-            "Choose each appliance's status and optional progress, remaining-time, and controls entities; tap a machine to open its controls."
+            "Choose each appliance's status and optional progress, remaining-time, and controls entities, then set the tile's size and position on the background."
         );
         laundryContent.appendChild(this._createForm(this._getSchema([
             "washer_entity", "washer_progress_entity", "washer_remaining_entity", "washer_control_entity",
-            "dryer_entity", "dryer_progress_entity", "dryer_remaining_entity", "dryer_control_entity",
-            "laundry_tile_x", "laundry_tile_y", "laundry_tile_width", "laundry_tile_height"
+            "dryer_entity", "dryer_progress_entity", "dryer_remaining_entity", "dryer_control_entity"
         ])));
+        this._laundrySlidersContainer = document.createElement("div");
+        this._laundrySlidersContainer.className = "ps-sliders";
+        laundryContent.appendChild(this._laundrySlidersContainer);
         this.shadowRoot.appendChild(laundrySection);
 
         const debugGroup = EDITOR_GROUPS.find((group) => group.title === "Debug");
@@ -5822,6 +5838,7 @@ class HouseCardEditor extends HTMLElement {
             if (this._hass) form.hass = this._hass;
         });
         this._renderPsSliders();
+        this._renderLaundrySliders();
     }
 }
 

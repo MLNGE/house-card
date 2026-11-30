@@ -375,6 +375,13 @@ Examples:
 
 ## Changelog
 
+### v2.0.10
+- Give the washer and dryer tile its own visual-editor section with position and size sliders matching the power-station tile
+- Let the tile's Height slider resize the tile below its previous 84 px floor
+- Fix the tile showing a partial progress ring when no progress entity is configured; idle and unavailable appliances now show an empty ring
+- Apply `badge_blur: false` to the washer and dryer tile
+- Warn when a configured washer or dryer entity is missing from Home Assistant
+
 ### v2.0.9
 - Add an optional side-by-side washer and dryer tile with explicitly mapped status, progress, remaining-time, and controls entities
 - Animate washer and dryer visuals from their current states, show a truthful progress ring, and honor reduced-motion preferences
