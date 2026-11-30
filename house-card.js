@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.3
+ * @version 2.1.4
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2297,26 +2297,36 @@ class HouseCard extends HTMLElement {
               <ha-icon icon="mdi:battery"></ha-icon>
               <div class="power-station-tile__title-wrap">
                 <div class="power-station-tile__title">${powerTitle}</div>
-                <div class="power-station-tile__subtitle">
-                  <span class="power-station-tile__battery">
-                    <span class="power-station-tile__battery-bar">
-                      <span class="power-station-tile__battery-fill" style="width: ${batteryPercent}%"></span>
-                    </span>
-                    <span class="power-station-tile__battery-value">${data.summary.battery}</span>
-                  </span>
-                </div>
               </div>
             </div>
-                        <div class="power-station-tile__summary">
-                            <span class="power-station-tile__value power-station-tile__value--input">${inputSummary}</span>
-                            <span class="power-station-tile__divider">/</span>
-                            <span class="power-station-tile__value power-station-tile__value--output">${outputSummary}</span>
-                            <span class="power-station-tile__unit power-station-tile__meta-value">W</span>
-                        </div>
-                        <div class="power-station-tile__meta">
-                            <span>Remain <span class="power-station-tile__meta-value">${data.summary.remaining}</span></span>
-                            <span class="power-station-tile__divider">/</span>
-                            <span>Temp <span class="power-station-tile__meta-value">${data.summary.temperature}</span></span>
+            <div class="power-station-tile__battery">
+              <span class="power-station-tile__battery-bar">
+                <span class="power-station-tile__battery-fill" style="width: ${batteryPercent}%"></span>
+              </span>
+              <span class="power-station-tile__battery-value">${data.summary.battery}</span>
+            </div>
+            <div class="power-station-tile__summary">
+              <span class="power-station-tile__io">
+                <span class="power-station-tile__io-label">IN</span>
+                <span class="power-station-tile__value power-station-tile__value--input">${inputSummary}</span>
+                <span class="power-station-tile__unit">W</span>
+              </span>
+              <span class="power-station-tile__io">
+                <span class="power-station-tile__io-label">OUT</span>
+                <span class="power-station-tile__value power-station-tile__value--output">${outputSummary}</span>
+                <span class="power-station-tile__unit">W</span>
+              </span>
+            </div>
+            <div class="power-station-tile__meta">
+              <span class="power-station-tile__meta-item power-station-tile__meta-remain">
+                <span class="power-station-tile__meta-label">Remain</span>
+                <span class="power-station-tile__meta-value">${data.summary.remaining}</span>
+              </span>
+              <span class="power-station-tile__meta-divider">/</span>
+              <span class="power-station-tile__meta-item power-station-tile__meta-temp">
+                <span class="power-station-tile__meta-label">Temp</span>
+                <span class="power-station-tile__meta-value">${data.summary.temperature}</span>
+              </span>
             </div>
           </div>`;
 
@@ -4191,8 +4201,8 @@ class HouseCard extends HTMLElement {
               transform: translate(-50%, -50%);
               pointer-events: auto;
               cursor: pointer;
-              padding: 6px 10px;
-              border-radius: 14px;
+              padding: 5px 8px;
+              border-radius: 12px;
               background: rgba(20, 20, 25, var(--badge-opacity, 0.82));
               border: 1px solid rgba(255,255,255, calc(var(--badge-opacity, 0.82) * 0.2));
               box-shadow: 0 4px 8px rgba(0,0,0, calc(var(--badge-opacity, 0.82) * 0.53));
@@ -4200,7 +4210,9 @@ class HouseCard extends HTMLElement {
               color: #fff;
               display: flex;
               flex-direction: column;
-              gap: 4px;
+              gap: 2px;
+              overflow: hidden;
+              container-type: size;
               transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
           }
           .power-station-tile:hover {
@@ -4211,86 +4223,86 @@ class HouseCard extends HTMLElement {
           .power-station-tile__header {
               display: flex;
               align-items: center;
-              gap: 6px;
+              gap: 5px;
+              min-width: 0;
           }
           .power-station-tile__header ha-icon {
-              --mdc-icon-size: 16px;
+              --mdc-icon-size: 15px;
               color: #4ade80;
               flex: 0 0 auto;
               filter: drop-shadow(0 0 3px rgba(74, 222, 128, 0.45));
           }
           .power-station-tile__title-wrap {
-              display: flex;
-              flex-direction: column;
               min-width: 0;
           }
           .power-station-tile__title {
-              font-size: 0.7rem;
+              overflow: hidden;
+              font-size: 0.72rem;
               font-weight: 800;
               letter-spacing: 0.03em;
               line-height: 1.1;
+              text-overflow: ellipsis;
               text-transform: uppercase;
-          }
-          .power-station-tile__subtitle {
-              display: flex;
-              align-items: center;
-              font-size: 0.54rem;
-              text-transform: uppercase;
-              letter-spacing: 0.08em;
-              color: rgba(255, 255, 255, 0.52);
+              white-space: nowrap;
           }
           .power-station-tile__battery {
               display: flex;
               align-items: center;
-              gap: 5px;
+              gap: 6px;
               width: 100%;
           }
           .power-station-tile__battery-bar {
-              display: inline-block;
               position: relative;
-              width: 42px;
-              height: 7px;
+              flex: 1 1 auto;
+              min-width: 0;
+              height: 5px;
               border-radius: 999px;
-              background: rgba(255, 255, 255, 0.12);
-              border: 1px solid rgba(255, 255, 255, 0.15);
+              background: rgba(255, 255, 255, 0.14);
               overflow: hidden;
-              vertical-align: middle;
           }
           .power-station-tile__battery-fill {
               position: absolute;
               inset: 0 auto 0 0;
               border-radius: inherit;
               background: linear-gradient(90deg, #22c55e 0%, #4ade80 100%);
-              box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
+              box-shadow: 0 0 6px rgba(74, 222, 128, 0.6);
           }
           .power-station-tile__battery-value {
+              flex: 0 0 auto;
+              font-size: 10px;
               font-weight: 800;
-              color: rgba(255, 255, 255, 0.9);
+              font-variant-numeric: tabular-nums;
+              line-height: 1;
+              color: rgba(255, 255, 255, 0.92);
               white-space: nowrap;
           }
-          .power-station-tile__summary,
-          .power-station-tile__meta {
-              display: flex;
-              align-items: center;
-              flex-wrap: wrap;
-              gap: 3px 5px;
-              font-size: 0.6rem;
-              line-height: 1.1;
-              color: rgba(255, 255, 255, 0.9);
-          }
           .power-station-tile__summary {
-              font-size: 0.7rem;
+              display: flex;
+              align-items: baseline;
+              gap: 8px;
+              min-width: 0;
+              font-size: 0.68rem;
               font-weight: 700;
-          }
-          .power-station-tile__meta-value {
-              font-weight: 800;
+              line-height: 1.15;
+              white-space: nowrap;
               color: #ffffff;
+          }
+          .power-station-tile__io {
+              display: inline-flex;
+              align-items: baseline;
+              gap: 2px;
+              min-width: 0;
+          }
+          .power-station-tile__io-label {
+              font-size: 9px;
+              font-weight: 700;
+              letter-spacing: 0.04em;
+              color: rgba(255, 255, 255, 0.52);
           }
           .power-station-tile__value {
               min-width: 0;
               font-variant-numeric: tabular-nums;
-              font-weight: 600;
-              color: #ffffff;
+              font-weight: 700;
           }
           .power-station-tile__value--input {
               color: #4ade80;
@@ -4299,25 +4311,47 @@ class HouseCard extends HTMLElement {
               color: #f87171;
           }
           .power-station-tile__unit {
-              color: #ffffff;
-              font-size: 0.58rem;
+              color: rgba(255, 255, 255, 0.82);
+              font-size: 9px;
               font-weight: 600;
           }
-          .power-station-tile--empty {
-              justify-content: space-between;
+          .power-station-tile__meta {
+              display: flex;
+              align-items: baseline;
+              gap: 5px;
+              min-width: 0;
+              overflow: hidden;
+              font-size: 9.5px;
+              line-height: 1.15;
+              white-space: nowrap;
+              color: rgba(255, 255, 255, 0.78);
           }
-          .power-station-tile__empty-state {
-              font-size: 0.58rem;
-              line-height: 1.2;
-              color: rgba(255, 255, 255, 0.72);
-              padding: 0;
-              border-radius: 0;
-              background: rgba(255, 255, 255, 0.05);
-              border: none;
+          .power-station-tile__meta-item {
+              display: inline-flex;
+              align-items: baseline;
+              gap: 3px;
+              min-width: 0;
           }
-          .power-station-tile__divider {
-              opacity: 0.5;
-              color: rgba(255, 255, 255, 0.8);
+          .power-station-tile__meta-label {
+              color: rgba(255, 255, 255, 0.58);
+          }
+          .power-station-tile__meta-value {
+              overflow: hidden;
+              font-weight: 800;
+              color: #ffffff;
+              text-overflow: ellipsis;
+          }
+          .power-station-tile__meta-divider {
+              color: rgba(255, 255, 255, 0.4);
+          }
+          @container (max-width: 120px) {
+              .power-station-tile__header ha-icon {
+                  --mdc-icon-size: 13px;
+              }
+              .power-station-tile__meta-temp,
+              .power-station-tile__meta-divider {
+                  display: none;
+              }
           }
 
           .laundry-layer {

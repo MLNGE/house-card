@@ -372,6 +372,12 @@ Examples:
 
 ## Changelog
 
+### v2.1.4
+- Give the power-station tile a full-width battery progress bar with the percentage beside it
+- Label the power row IN and OUT and raise the smallest tile text to 9px
+- Keep each row on one line, clip the tile cleanly, and hide the temperature below 120px wide
+- Truncate long power-station titles with an ellipsis instead of overflowing
+
 ### v2.1.3
 - Replace the tiny progress ring with a legible linear progress bar under each appliance
 - Show only the useful value beneath each name: remaining time while running or paused, otherwise Done, Idle, Offline, or the status
