@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.10
+ * @version 2.1.11
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2253,6 +2253,8 @@ class HouseCard extends HTMLElement {
         const temperatureState = this._getPowerStationState(data.entities.temperature);
         const acOutputState = this._getPowerStationState(data.entities.ac_output);
         const usbOutputState = this._getPowerStationState(data.entities.usb_output);
+        const dcOutputState = this._getPowerStationState(data.entities.dc_output);
+        const chargingTimeState = this._getPowerStationState(data.entities.charging_time);
         const hash = [
             entityId,
             data.mode,
@@ -2261,8 +2263,10 @@ class HouseCard extends HTMLElement {
             outputState?.state,
             remainingState?.state,
             temperatureState?.state,
+            chargingTimeState?.state,
             acOutputState?.state,
-            usbOutputState?.state
+            usbOutputState?.state,
+            dcOutputState?.state
         ].join('|');
 
         const posHash = [
@@ -3024,7 +3028,6 @@ class HouseCard extends HTMLElement {
         const batteryPercent = batteryMatch ? Math.max(0, Math.min(100, Number(batteryMatch[0]))) : null;
         const input = this._formatPowerStationFlowValue(data.summary?.input);
         const output = this._formatPowerStationFlowValue(data.summary?.output);
-        const switchText = (value) => value === 'on' ? 'On' : value === 'off' ? 'Off' : '';
         const timeValue = statusLabel === 'Charging'
             ? this._formatPowerStationRemainingValue(this._getPowerStationState(data.entities?.charging_time))
             : data.summary?.remaining;
@@ -3033,13 +3036,11 @@ class HouseCard extends HTMLElement {
             : '';
         const temperature = data.summary?.temperature && data.summary.temperature !== '—' ? data.summary.temperature : '';
         const caption = [timeText, temperature].filter(Boolean).join(' · ');
-        const rows = [
-            ['AC output', switchText(this._getPowerStationState(data.entities?.ac_output)?.state)],
-            ['USB output', switchText(this._getPowerStationState(data.entities?.usb_output)?.state)],
-            ['DC output', switchText(this._getPowerStationState(data.entities?.dc_output)?.state)]
-        ].filter(([, value]) => value && value !== '—');
+        const outputKeys = ['ac_output', 'usb_output', 'dc_output'];
+        const outputStates = {};
+        for (const key of outputKeys) outputStates[key] = this._getPowerStationState(data.entities?.[key])?.state || '';
 
-        const infoKey = [title, statusLabel, battery, batteryPercent, input, output, caption, ...rows.flat(), deviceId].join('|');
+        const infoKey = [title, statusLabel, battery, batteryPercent, input, output, caption, ...Object.values(outputStates), deviceId].join('|');
         if (dialog.dataset.infoKey === infoKey) return;
         dialog.dataset.infoKey = infoKey;
 
@@ -3070,22 +3071,38 @@ class HouseCard extends HTMLElement {
         dialog.querySelector('.power-dialog__input').textContent = input;
         dialog.querySelector('.power-dialog__output').textContent = output;
 
-        const metrics = dialog.querySelector('.power-dialog__metrics');
-        metrics.replaceChildren(...rows.map(([label, value]) => {
-            const row = document.createElement('div');
-            row.className = 'aircraft-dialog__row';
-            const labelElement = document.createElement('span');
-            labelElement.textContent = label;
-            const valueElement = document.createElement('b');
-            valueElement.textContent = value;
-            row.append(labelElement, valueElement);
-            return row;
-        }));
+        const outputs = dialog.querySelector('.power-dialog__outputs');
+        let hasOutput = false;
+        for (const key of outputKeys) {
+            const item = dialog.querySelector(`.power-dialog__output-item[data-key="${key}"]`);
+            const button = item.querySelector('.power-dialog__switch');
+            const entityId = data.entities?.[key] || '';
+            item.hidden = !entityId;
+            if (!entityId) continue;
+            hasOutput = true;
+            const state = outputStates[key];
+            button.dataset.entity = entityId;
+            button.disabled = state !== 'on' && state !== 'off';
+            button.setAttribute('aria-checked', state === 'on' ? 'true' : 'false');
+        }
+        outputs.hidden = !hasOutput;
 
         const link = dialog.querySelector('.power-dialog__open');
         link.hidden = !deviceId;
         if (deviceId) link.setAttribute('href', `/config/devices/device/${encodeURIComponent(deviceId)}`);
         else link.removeAttribute('href');
+    }
+
+    _attachPowerOutputHandlers(layer) {
+        layer?.querySelector('.power-dialog__outputs')?.addEventListener('click', (event) => {
+            const button = event.target.closest('.power-dialog__switch');
+            if (!button || button.disabled) return;
+            const entityId = button.dataset.entity;
+            if (!entityId) return;
+            const state = this._getPowerStationState(entityId)?.state;
+            if (state !== 'on' && state !== 'off') return;
+            this._hass.callService('switch', state === 'on' ? 'turn_off' : 'turn_on', { entity_id: entityId });
+        });
     }
 
     // ───────────────────────────────────────────────────────────────────────────
@@ -4242,16 +4259,64 @@ class HouseCard extends HTMLElement {
           .power-dialog__output {
               color: #f87171;
           }
-          .power-dialog__metrics {
-              grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+          .power-dialog__outputs {
+              display: grid;
+              grid-template-columns: repeat(3, minmax(0, 1fr));
               gap: 10px;
           }
-          .power-dialog__metrics .aircraft-dialog__row span {
+          .power-dialog__outputs[hidden] {
+              display: none;
+          }
+          .power-dialog__output-item {
+              display: grid;
+              gap: 4px;
+              min-width: 0;
+          }
+          .power-dialog__output-item[hidden] {
+              display: none;
+          }
+          .power-dialog__output-item > span {
+              color: rgba(224, 242, 254, 0.78);
               font-size: 0.72rem;
               overflow-wrap: anywhere;
           }
-          .power-dialog__metrics .aircraft-dialog__row b {
-              font-size: 0.82rem;
+          .power-dialog__switch {
+              position: relative;
+              width: 38px;
+              height: 24px;
+              padding: 0;
+              border: 1px solid rgba(224, 242, 254, 0.24);
+              border-radius: 999px;
+              background: rgba(224, 242, 254, 0.12);
+              cursor: pointer;
+              transition: background 160ms ease, border-color 160ms ease;
+          }
+          .power-dialog__switch::after {
+              content: "";
+              position: absolute;
+              top: 3px;
+              left: 3px;
+              width: 16px;
+              height: 16px;
+              border-radius: 50%;
+              background: rgba(224, 242, 254, 0.85);
+              transition: transform 160ms ease, background 160ms ease;
+          }
+          .power-dialog__switch[aria-checked="true"] {
+              border-color: rgba(74, 222, 128, 0.5);
+              background: rgba(74, 222, 128, 0.25);
+          }
+          .power-dialog__switch[aria-checked="true"]::after {
+              transform: translateX(14px);
+              background: #4ade80;
+          }
+          .power-dialog__switch:disabled {
+              opacity: 0.45;
+              cursor: default;
+          }
+          .power-dialog__switch:focus-visible {
+              outline: 2px solid #7dd3fc;
+              outline-offset: 2px;
           }
           .power-dialog__open {
               box-sizing: border-box;
@@ -4398,7 +4463,9 @@ class HouseCard extends HTMLElement {
               .aircraft-target__button,
               .aircraft-target__button svg,
               .laundry-dialog__progress-fill,
-              .power-dialog__battery-fill {
+              .power-dialog__battery-fill,
+              .power-dialog__switch,
+              .power-dialog__switch::after {
                   transition: none;
               }
           }
@@ -5167,7 +5234,20 @@ class HouseCard extends HTMLElement {
                   <strong class="power-dialog__output"></strong>
                 </div>
               </div>
-              <div class="aircraft-dialog__metrics power-dialog__metrics"></div>
+              <div class="power-dialog__outputs">
+                <div class="power-dialog__output-item" data-key="ac_output">
+                  <span>AC output</span>
+                  <button type="button" class="power-dialog__switch" role="switch" aria-checked="false" aria-label="AC output"></button>
+                </div>
+                <div class="power-dialog__output-item" data-key="usb_output">
+                  <span>USB output</span>
+                  <button type="button" class="power-dialog__switch" role="switch" aria-checked="false" aria-label="USB output"></button>
+                </div>
+                <div class="power-dialog__output-item" data-key="dc_output">
+                  <span>DC output</span>
+                  <button type="button" class="power-dialog__switch" role="switch" aria-checked="false" aria-label="DC output"></button>
+                </div>
+              </div>
               <a class="aircraft-dialog__link power-dialog__open" hidden>Open device page</a>
             </section>
           </div>
@@ -5231,6 +5311,7 @@ class HouseCard extends HTMLElement {
         event.preventDefault();
         this._closePowerStationDialog();
       });
+      this._attachPowerOutputHandlers(this._powerDialogLayer);
       this._powerDialogLayer.querySelector('.power-dialog__open').addEventListener('click', (event) => {
         const path = event.currentTarget.getAttribute('href');
         if (!path) return;

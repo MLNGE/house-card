@@ -374,6 +374,11 @@ Examples:
 
 ## Changelog
 
+### v2.1.11
+- Add AC, USB, and DC output switches to the power-station popup
+- Show each switch's live state, disable it when the entity is unavailable, and hide outputs the device does not expose
+- Keep the popup in sync when battery, charging time, or any output switch changes
+
 ### v2.1.10
 - Replace the power-station popup's flight route with a battery-first layout: state chip, battery percentage and bar, and a remaining/charging-time caption
 - Show input and output power with spaced units and put AC, USB, and DC output states in one row
