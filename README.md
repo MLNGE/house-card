@@ -374,6 +374,12 @@ Examples:
 
 ## Changelog
 
+### v2.1.8
+- Rework the appliance dialog around one progress hero: status, remaining time, and a progress bar
+- Show readable door, temperature, energy, water, and spin-speed values with units
+- Drop the program → phase route and omit raw numeric program/phase IDs
+- Reflow the metrics into two columns (one on narrow cards) and enlarge the close button and device-page link targets
+
 ### v2.1.7
 - Fix clicking the power-station tile immediately closing its dialog
 - Make the power-station dialog behave like the flight dialogs: click the tile again to close, focus returns to the tile, and `aria-expanded` tracks the state

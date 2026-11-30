@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.7
+ * @version 2.1.8
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
