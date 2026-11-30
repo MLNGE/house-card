@@ -43,7 +43,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 - 🖼️ **Seasonal Images** - Automatic day/night and seasonal background changes
 - 🎄 **Christmas Mode** - Special images from Dec 14 - Jan 14
 - 🔋 **Power Station Tile** - Live stats overlay with long-press context menu to toggle AC output and USB output switches
-- 🧺 **ConnectLife Washer & Dryer Tile** - Pick the washer and dryer from the ConnectLife devices dropdown; the card discovers their status, remaining time, cycle progress, and start button. Drum and airflow animations follow their states, and the progress ring is derived from remaining and total program time, showing an indeterminate sweep while running without time data. Tapping opens a details dialog with the selected program, phase, status, progress, remaining time, temperature, door, energy, and water where available; it links to the controls entity in Home Assistant.
+- 🧺 **ConnectLife Washer & Dryer Tile** - Pick the washer and dryer from the ConnectLife devices dropdown; the card discovers their status, remaining time, cycle progress, and start button. Drum and airflow animations follow their states, and a compact progress bar is derived from remaining and total program time, showing an indeterminate sweep while running without time data. Tapping opens a details dialog with the selected program, phase, status, progress, remaining time, temperature, door, energy, and water where available; it links to the device page in Home Assistant.
 - ⏱️ **Quick Countdown Presets** - Set a switch countdown to 15, 30, or 45 minutes with one tap
 
 ## Required Integrations
@@ -162,6 +162,7 @@ power_station_height: 18  # Height %
 # time, and start button from the selected device's ConnectLife entities.
 # Cycle progress is derived from remaining time / total program time while a cycle runs.
 # Tap an appliance to open a details dialog with its program, phase, progress, and sensor data.
+# The dialog's "Open device page" link goes to the appliance's Home Assistant device page.
 # washer_device_id: <connectlife washer device id>
 # dryer_device_id: <connectlife dryer device id>
 laundry_tile_x: 72       # Horizontal position % (0 = left, 100 = right)
@@ -370,6 +371,12 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.1.3
+- Replace the tiny progress ring with a legible linear progress bar under each appliance
+- Show only the useful value beneath each name: remaining time while running or paused, otherwise Done, Idle, Offline, or the status
+- Keep 9px minimum text and switch to stacked rows on narrow tiles so names and times no longer truncate
+- Hide the machine drawing on very narrow tiles so the text keeps full width
 
 ### v2.1.2
 - Open an appliance details dialog when tapping the washer or dryer, reusing the flight dialog box

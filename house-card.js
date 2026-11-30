@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.2
+ * @version 2.1.3
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2426,17 +2426,15 @@ class HouseCard extends HTMLElement {
                 </span>
                 <span class="laundry-appliance__door">
                     <span class="laundry-appliance__drum"></span>
-                    <svg class="laundry-appliance__ring" viewBox="0 0 80 80" role="progressbar" aria-valuemin="0" aria-valuemax="100" focusable="false">
-                        <circle class="laundry-appliance__ring-track" cx="40" cy="40" r="35"></circle>
-                        <circle class="laundry-appliance__ring-value" cx="40" cy="40" r="35"></circle>
-                    </svg>
                     <span class="laundry-appliance__airflow"></span>
                 </span>
             </span>
-            <span class="laundry-appliance__name"></span>
-            <span class="laundry-appliance__meta">
-                <span class="laundry-appliance__status"></span>
-                <span class="laundry-appliance__remaining" hidden></span>
+            <span class="laundry-appliance__text">
+                <span class="laundry-appliance__name"></span>
+                <span class="laundry-appliance__state"></span>
+                <span class="laundry-appliance__bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                    <span class="laundry-appliance__bar-fill"></span>
+                </span>
             </span>`;
         button.addEventListener('animationend', (event) => {
             if (event.animationName === 'hcLaundryComplete') button.classList.remove('is-completing');
@@ -2510,7 +2508,7 @@ class HouseCard extends HTMLElement {
             ['Spin speed', this._formatLaundryEntityValue(item.spin)]
         ].filter(([, value]) => value);
 
-        const infoKey = [name, program, phase, ...rows.flat()].join('|');
+        const infoKey = [name, program, phase, ...rows.flat(), item.deviceId].join('|');
         if (dialog.dataset.infoKey === infoKey) return;
         dialog.dataset.infoKey = infoKey;
 
@@ -2532,9 +2530,11 @@ class HouseCard extends HTMLElement {
             return row;
         }));
 
-        const entityId = item.start || item.status || '';
-        layer.dataset.entityId = entityId;
-        dialog.querySelector('.laundry-dialog__open').hidden = !entityId;
+        const deviceId = item.deviceId || '';
+        const link = dialog.querySelector('.laundry-dialog__open');
+        link.hidden = !deviceId;
+        if (deviceId) link.setAttribute('href', `/config/devices/device/${encodeURIComponent(deviceId)}`);
+        else link.removeAttribute('href');
     }
 
     _updateLaundryTile() {
@@ -2568,7 +2568,10 @@ class HouseCard extends HTMLElement {
             tile.className = 'laundry-appliances-tile';
             tile.setAttribute('role', 'group');
             tile.setAttribute('aria-label', 'Laundry appliances');
-            appliances.forEach((item) => tile.appendChild(this._createLaundryAppliance(item.role)));
+            const grid = document.createElement('div');
+            grid.className = 'laundry-appliances-grid';
+            appliances.forEach((item) => grid.appendChild(this._createLaundryAppliance(item.role)));
+            tile.appendChild(grid);
             container.replaceChildren(tile);
             this._lastLaundryConfig = configHash;
         }
@@ -2588,7 +2591,6 @@ class HouseCard extends HTMLElement {
         tile.style.left = `${position.x}%`;
         tile.style.width = `${position.width}%`;
         tile.style.height = `${position.height}%`;
-        tile.style.gridTemplateColumns = `repeat(${appliances.length}, minmax(0, 1fr))`;
         this._attachLaundryHandlers(container);
 
         appliances.forEach((item) => {
@@ -2617,36 +2619,35 @@ class HouseCard extends HTMLElement {
             const progress = activeCycle ? this._getLaundryProgress(item.remaining, item.total) : null;
             const determinateProgress = status.state === 'complete' ? 100 : progress;
             const remaining = activeCycle ? this._getLaundryRemaining(item.remaining) : '';
-            const progressCircle = button.querySelector('.laundry-appliance__ring-value');
-            const circumference = 2 * Math.PI * 35;
             const indeterminate = determinateProgress === null && status.state === 'running';
-            progressCircle.style.strokeDasharray = `${circumference}`;
-            progressCircle.style.strokeDashoffset = determinateProgress === null
-                ? `${circumference}`
-                : `${circumference * (1 - determinateProgress / 100)}`;
+            const bar = button.querySelector('.laundry-appliance__bar');
+            const barFill = button.querySelector('.laundry-appliance__bar-fill');
+            barFill.style.width = determinateProgress === null ? '' : `${determinateProgress}%`;
             button.classList.toggle('is-indeterminate', indeterminate);
 
             const progressLabel = determinateProgress === null
                 ? (activeCycle ? 'Progress unavailable' : 'No active cycle')
                 : `${Math.round(determinateProgress)}% complete`;
             const remainingLabel = remaining ? `, ${remaining} remaining` : '';
+            const stateText = activeCycle && remaining
+                ? remaining
+                : status.state === 'complete'
+                    ? 'Done'
+                    : status.state === 'unavailable'
+                        ? 'Offline'
+                        : status.label;
             button.setAttribute('aria-label', `${name}, ${status.label}${remainingLabel}, ${progressLabel}`);
-            const progressSvg = button.querySelector('.laundry-appliance__ring');
-            progressSvg.setAttribute('aria-valuemin', '0');
-            progressSvg.setAttribute('aria-valuemax', '100');
-            progressSvg.setAttribute('aria-label', `${name} cycle progress`);
-            progressSvg.setAttribute('aria-valuetext', progressLabel);
+            button.setAttribute('title', `${name} — ${status.label}${remainingLabel}`);
+            bar.setAttribute('aria-label', `${name} cycle progress`);
+            bar.setAttribute('aria-valuetext', progressLabel);
             if (determinateProgress === null) {
-                progressSvg.removeAttribute('aria-valuenow');
+                bar.removeAttribute('aria-valuenow');
             } else {
-                progressSvg.setAttribute('aria-valuenow', String(Math.round(determinateProgress)));
+                bar.setAttribute('aria-valuenow', String(Math.round(determinateProgress)));
             }
 
             button.querySelector('.laundry-appliance__name').textContent = name;
-            button.querySelector('.laundry-appliance__status').textContent = status.label;
-            const remainingElement = button.querySelector('.laundry-appliance__remaining');
-            remainingElement.textContent = remaining;
-            remainingElement.hidden = !remaining;
+            button.querySelector('.laundry-appliance__state').textContent = stateText;
 
             if (this._selectedLaundryRole === item.role) {
                 this._updateLaundryDialog(item, status, determinateProgress, remaining);
@@ -3980,14 +3981,6 @@ class HouseCard extends HTMLElement {
               text-decoration: underline;
               text-underline-offset: 3px;
           }
-          button.aircraft-dialog__link {
-              padding: 0;
-              border: 0;
-              background: none;
-              font: inherit;
-              cursor: pointer;
-              text-align: left;
-          }
           .laundry-dialog__metrics {
               grid-template-columns: repeat(3, minmax(0, 1fr));
               gap: 10px;
@@ -4336,9 +4329,7 @@ class HouseCard extends HTMLElement {
           .laundry-appliances-tile {
               position: absolute;
               transform: translate(-50%, -50%);
-              display: grid;
-              align-items: stretch;
-              gap: 0;
+              display: block;
               min-width: 0;
               padding: 4px;
               overflow: hidden;
@@ -4350,6 +4341,15 @@ class HouseCard extends HTMLElement {
               backdrop-filter: blur(8px);
               color: #fff;
               pointer-events: auto;
+          }
+          .laundry-appliances-grid {
+              display: grid;
+              width: 100%;
+              height: 100%;
+              grid-auto-flow: column;
+              grid-auto-columns: minmax(0, 1fr);
+              align-items: stretch;
+              gap: 0;
           }
           .laundry-appliance {
               position: relative;
@@ -4389,7 +4389,7 @@ class HouseCard extends HTMLElement {
               display: block;
               flex: 0 1 auto;
               width: auto;
-              height: 46cqh;
+              height: 44cqh;
               max-width: 74%;
               aspect-ratio: 0.84;
               border: 1px solid rgba(20, 33, 42, 0.3);
@@ -4461,36 +4461,16 @@ class HouseCard extends HTMLElement {
               opacity: 0;
               pointer-events: none;
           }
-          .laundry-appliance__ring {
-              position: absolute;
-              top: -22%;
-              left: -22%;
-              width: 144%;
-              height: 144%;
-              overflow: visible;
-              pointer-events: none;
-          }
-          .laundry-appliance__ring-track,
-          .laundry-appliance__ring-value {
-              fill: none;
-              stroke-width: 4.2;
-          }
-          .laundry-appliance__ring-track {
-              stroke: rgba(255, 255, 255, 0.28);
-          }
-          .laundry-appliance__ring-value {
-              transform: rotate(-90deg);
-              transform-origin: 40px 40px;
-              stroke: #8edbe0;
-              stroke-linecap: round;
-              transition: stroke-dashoffset 500ms ease, stroke 180ms ease;
-          }
-          .laundry-appliance.is-indeterminate .laundry-appliance__ring-value {
-              stroke-dasharray: 48 220 !important;
-              animation: hcLaundryProgressSweep 2s linear infinite;
+          .laundry-appliance__text {
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              width: 100%;
+              min-width: 0;
+              gap: 1px;
           }
           .laundry-appliance__name,
-          .laundry-appliance__meta {
+          .laundry-appliance__state {
               display: block;
               max-width: 100%;
               overflow: hidden;
@@ -4498,40 +4478,40 @@ class HouseCard extends HTMLElement {
               white-space: nowrap;
           }
           .laundry-appliance__name {
-              font-size: clamp(8px, 13cqh, 11px);
+              font-size: clamp(9px, 13cqh, 11px);
               font-weight: 700;
+              letter-spacing: -0.015em;
               line-height: 1.1;
           }
-          .laundry-appliance__meta {
-              display: flex;
-              min-width: 0;
-              align-items: baseline;
-              justify-content: center;
-              color: rgba(255, 255, 255, 0.84);
-              font-size: clamp(7px, 11cqh, 10px);
-              line-height: 1.1;
-          }
-          .laundry-appliance__status,
-          .laundry-appliance__remaining {
-              overflow: hidden;
-              text-overflow: ellipsis;
-              white-space: nowrap;
-          }
-          .laundry-appliance__status {
-              flex: 0 1 auto;
-          }
-          .laundry-appliance__remaining {
-              flex: 0 1 auto;
-              color: rgba(255, 255, 255, 0.74);
+          .laundry-appliance__state {
+              color: rgba(255, 255, 255, 0.86);
+              font-size: clamp(9px, 11cqh, 10px);
               font-variant-numeric: tabular-nums;
+              font-weight: 600;
+              line-height: 1.1;
           }
-          .laundry-appliance__remaining:not([hidden])::before {
-              margin: 0 0.35em;
-              opacity: 0.6;
-              content: "·";
+          .laundry-appliance__bar {
+              position: relative;
+              display: block;
+              width: 86%;
+              max-width: 120px;
+              height: 4px;
+              margin-top: 1px;
+              overflow: hidden;
+              border-radius: 999px;
+              background: rgba(255, 255, 255, 0.2);
           }
-          .laundry-appliance__remaining[hidden] {
-              display: none;
+          .laundry-appliance__bar-fill {
+              display: block;
+              width: 0;
+              height: 100%;
+              border-radius: inherit;
+              background: #8edbe0;
+              transition: width 400ms ease, background-color 180ms ease;
+          }
+          .laundry-appliance.is-indeterminate .laundry-appliance__bar-fill {
+              width: 36%;
+              animation: hcLaundryBarSweep 1.6s ease-in-out infinite;
           }
           .laundry-appliance.is-running .laundry-appliance__drum {
               animation: hcLaundryWashSpin 4.8s linear infinite;
@@ -4547,18 +4527,18 @@ class HouseCard extends HTMLElement {
               opacity: 0.9;
               animation: hcLaundryAirflow 3.2s linear infinite;
           }
-          .laundry-appliance.is-paused .laundry-appliance__ring-value {
-              stroke: #f3c96b;
+          .laundry-appliance.is-paused .laundry-appliance__bar-fill {
+              background: #f3c96b;
           }
-          .laundry-appliance.is-complete .laundry-appliance__ring-value {
-              stroke: #8bd6a2;
+          .laundry-appliance.is-complete .laundry-appliance__bar-fill {
+              background: #8bd6a2;
           }
-          .laundry-appliance.is-error .laundry-appliance__ring-value {
-              stroke: #f28a82;
+          .laundry-appliance.is-error .laundry-appliance__bar-fill {
+              background: #f28a82;
           }
-          .laundry-appliance.is-unavailable .laundry-appliance__ring-track,
-          .laundry-appliance.is-unknown .laundry-appliance__ring-track {
-              stroke-dasharray: 3 4;
+          .laundry-appliance.is-unavailable .laundry-appliance__bar,
+          .laundry-appliance.is-unknown .laundry-appliance__bar {
+              background: rgba(255, 255, 255, 0.12);
           }
           .laundry-appliance.is-completing .laundry-appliance__machine {
               animation: hcLaundryComplete 1.25s ease-out both;
@@ -4569,8 +4549,9 @@ class HouseCard extends HTMLElement {
           @keyframes hcLaundryAirflow {
               to { transform: rotate(360deg); }
           }
-          @keyframes hcLaundryProgressSweep {
-              to { transform: rotate(270deg); }
+          @keyframes hcLaundryBarSweep {
+              from { transform: translateX(-110%); }
+              to { transform: translateX(310%); }
           }
           @keyframes hcLaundryComplete {
               35% { transform: translateY(-3px) scale(1.05); filter: brightness(1.22); }
@@ -4580,14 +4561,56 @@ class HouseCard extends HTMLElement {
               .laundry-appliances-tile { padding: 3px; }
               .laundry-appliance { padding-right: 1px; padding-left: 1px; }
           }
+          @container (max-width: 120px) {
+              .laundry-appliances-grid {
+                  grid-auto-flow: row;
+                  grid-auto-rows: minmax(0, 1fr);
+                  grid-auto-columns: auto;
+              }
+              .laundry-appliance {
+                  flex-direction: row;
+                  justify-content: flex-start;
+                  gap: 4px;
+                  padding: 0 3px;
+                  text-align: left;
+              }
+              .laundry-appliance + .laundry-appliance {
+                  border-left: 0;
+                  border-top: 1px solid rgba(255, 255, 255, 0.18);
+              }
+              .laundry-appliance__machine {
+                  flex: 0 0 auto;
+                  height: 76%;
+                  max-width: 34%;
+              }
+              .laundry-appliance__text {
+                  align-items: flex-start;
+                  gap: 0;
+              }
+              .laundry-appliance__bar {
+                  width: 100%;
+                  max-width: none;
+              }
+          }
+          @container (max-width: 78px) {
+              .laundry-appliance {
+                  justify-content: center;
+              }
+              .laundry-appliance__machine {
+                  display: none;
+              }
+          }
           @media (prefers-reduced-motion: reduce) {
               .laundry-appliance,
-              .laundry-appliance__ring-value,
+              .laundry-appliance__bar-fill,
               .laundry-appliance.is-running .laundry-appliance__drum,
               .laundry-appliance--dryer.is-running .laundry-appliance__airflow,
               .laundry-appliance.is-completing .laundry-appliance__machine {
                   animation: none !important;
                   transition: none;
+              }
+              .laundry-appliance.is-indeterminate .laundry-appliance__bar-fill {
+                  transform: none;
               }
           }
         </style>
@@ -4672,7 +4695,7 @@ class HouseCard extends HTMLElement {
                 </div>
               </div>
               <div class="aircraft-dialog__metrics laundry-dialog__metrics"></div>
-              <button type="button" class="aircraft-dialog__link laundry-dialog__open" hidden>Open in Home Assistant</button>
+              <a class="aircraft-dialog__link laundry-dialog__open" hidden>Open device page</a>
             </section>
           </div>
           <div class="power-stations-layer"></div>
@@ -4712,9 +4735,16 @@ class HouseCard extends HTMLElement {
         event.preventDefault();
         this._closeLaundryDialog();
       });
-      this._laundryDialogLayer.querySelector('.laundry-dialog__open').addEventListener('click', () => {
-        const entityId = this._laundryDialogLayer.dataset.entityId;
-        if (entityId) this._fireMoreInfo(entityId);
+      this._laundryDialogLayer.querySelector('.laundry-dialog__open').addEventListener('click', (event) => {
+        const path = event.currentTarget.getAttribute('href');
+        if (!path) return;
+        event.preventDefault();
+        try {
+          window.history.pushState(null, '', path);
+          window.dispatchEvent(new Event('location-changed'));
+        } catch {
+          window.location.assign(path);
+        }
       });
       this._aircraftLayer.addEventListener('click', (event) => {
         const button = event.target.closest('.aircraft-target__button');
