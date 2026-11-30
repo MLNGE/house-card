@@ -2480,6 +2480,52 @@ class HouseCard extends HTMLElement {
         return unit ? `${label} ${unit}` : label;
     }
 
+    _formatLaundryHumanValue(entityId) {
+        const state = this._getLaundryState(entityId);
+        if (!state) return '';
+        const raw = String(state.state).trim();
+        if (!raw || raw === 'unknown' || raw === 'unavailable') return '';
+        const attributeLabel = state.attributes?.program_name || state.attributes?.phase_name || state.attributes?.label;
+        if (typeof attributeLabel === 'string' && attributeLabel.trim()) return attributeLabel.trim();
+        // ConnectLife exposes program and phase as numeric IDs on models whose mapping has no
+        // enum labels. Those IDs are model-specific, so a bare code would mislead instead of inform.
+        if (/^\d+(?:\.\d+)?$/.test(raw)) return '';
+        const text = raw.replace(/[_-]+/g, ' ');
+        return text.charAt(0).toUpperCase() + text.slice(1);
+    }
+
+    _formatLaundryTemperature(entityId) {
+        const formatted = this._formatLaundryEntityValue(entityId);
+        if (!formatted) return '';
+        const state = this._getLaundryState(entityId);
+        if (state?.attributes?.unit_of_measurement) return formatted;
+        if (/^\d+(?:\.\d+)?$/.test(formatted)) {
+            return Number(formatted) === 0 ? 'Cold' : `${formatted} °C`;
+        }
+        return formatted;
+    }
+
+    _formatLaundrySpin(entityId) {
+        const formatted = this._formatLaundryEntityValue(entityId);
+        if (!formatted) return '';
+        const state = this._getLaundryState(entityId);
+        if (state?.attributes?.unit_of_measurement) return formatted;
+        if (!/^\d+(?:\.\d+)?$/.test(formatted)) return formatted;
+        const value = Number(formatted);
+        if (!Number.isFinite(value)) return formatted;
+        // ConnectLife reports spin settings as option values (6, 8, … 14) rather than 600–1400 rpm.
+        const rpm = value > 0 && value < 100 ? value * 100 : value;
+        return rpm === 0 ? 'None' : `${rpm} rpm`;
+    }
+
+    _formatLaundryDoor(entityId) {
+        const state = this._getLaundryState(entityId);
+        const raw = String(state?.state ?? '').trim().toLowerCase();
+        if (raw === 'on') return 'Open';
+        if (raw === 'off') return 'Closed';
+        return this._formatLaundryEntityValue(entityId);
+    }
+
     _openLaundryDialog(role) {
         const layer = this._laundryDialogLayer;
         if (!layer) return;
@@ -2510,32 +2556,60 @@ class HouseCard extends HTMLElement {
         const dialog = layer.querySelector('.aircraft-dialog');
         const statusEntity = this._getLaundryState(item.status);
         const name = item.name || statusEntity?.attributes?.friendly_name || item.fallbackName;
-        const program = this._formatLaundryEntityValue(item.program);
-        const phase = this._formatLaundryEntityValue(item.phase);
+        const program = this._formatLaundryHumanValue(item.program);
+        const phase = this._formatLaundryHumanValue(item.phase);
+        const total = this._formatLaundryEntityValue(item.total);
+        const active = status.state === 'running' || status.state === 'paused';
         const rows = [
-            ['Status', status.label],
-            ['Remaining', remaining],
-            ['Progress', progress === null ? '—' : `${Math.round(progress)}%`],
-            ['Total time', this._formatLaundryEntityValue(item.total)],
-            ['Temperature', this._formatLaundryEntityValue(item.temperature)],
-            ['Door', this._formatLaundryEntityValue(item.door)],
+            ['Program', program],
+            ['Phase', phase],
+            ['Door', this._formatLaundryDoor(item.door)],
+            ['Temperature', this._formatLaundryTemperature(item.temperature)],
             ['Energy', this._formatLaundryEntityValue(item.energy)],
             ['Water', this._formatLaundryEntityValue(item.water)],
-            ['Spin speed', this._formatLaundryEntityValue(item.spin)]
-        ].filter(([, value]) => value);
+            ['Spin speed', this._formatLaundrySpin(item.spin)]
+        ];
+        if (total && !(active && progress !== null)) rows.splice(4, 0, ['Total time', total]);
+        const visibleRows = rows.filter(([, value]) => value);
 
-        const infoKey = [name, program, phase, ...rows.flat(), item.deviceId].join('|');
+        const infoKey = [name, status.state, status.label, remaining, progress, ...visibleRows.flat(), item.deviceId].join('|');
         if (dialog.dataset.infoKey === infoKey) return;
         dialog.dataset.infoKey = infoKey;
 
         dialog.setAttribute('aria-label', `${name} details`);
         dialog.querySelector('.laundry-dialog__title').textContent = name;
-        dialog.querySelector('.laundry-dialog__program').textContent = program || 'No program selected';
-        dialog.querySelector('.laundry-dialog__phase').textContent = phase || '—';
-        dialog.querySelector('.aircraft-dialog__route-arrow').hidden = !(program && phase);
+
+        const statusElement = dialog.querySelector('.laundry-dialog__status');
+        statusElement.textContent = status.label;
+        statusElement.dataset.state = status.state;
+
+        const remainingElement = dialog.querySelector('.laundry-dialog__remaining');
+        remainingElement.textContent = remaining;
+        remainingElement.hidden = !remaining;
+
+        const progressBlock = dialog.querySelector('.laundry-dialog__progress-block');
+        const progressBar = dialog.querySelector('.laundry-dialog__progress');
+        const progressFill = dialog.querySelector('.laundry-dialog__progress-fill');
+        const progressCaption = dialog.querySelector('.laundry-dialog__progress-caption');
+        const progressValue = typeof progress === 'number' && Number.isFinite(progress) ? Math.round(progress) : null;
+        progressBlock.hidden = progressValue === null;
+        progressBlock.dataset.state = status.state;
+        if (progressValue === null) {
+            progressFill.style.width = '0%';
+            progressBar.removeAttribute('aria-valuenow');
+            progressBar.removeAttribute('aria-valuetext');
+            progressCaption.textContent = '';
+        } else {
+            progressFill.style.width = `${progressValue}%`;
+            progressBar.setAttribute('aria-valuenow', String(progressValue));
+            progressBar.setAttribute('aria-valuetext', `${progressValue}% complete`);
+            progressCaption.textContent = status.state === 'complete'
+                ? 'Done'
+                : total ? `${progressValue}% · ${total} total` : `${progressValue}% complete`;
+        }
 
         const metrics = dialog.querySelector('.laundry-dialog__metrics');
-        metrics.replaceChildren(...rows.map(([label, value]) => {
+        metrics.replaceChildren(...visibleRows.map(([label, value]) => {
             const row = document.createElement('div');
             row.className = 'aircraft-dialog__row';
             const labelElement = document.createElement('span');
@@ -3968,10 +4042,10 @@ class HouseCard extends HTMLElement {
           }
           .aircraft-dialog__close {
               display: grid;
-              flex: 0 0 32px;
+              flex: 0 0 40px;
               place-items: center;
-              width: 32px;
-              height: 32px;
+              width: 40px;
+              height: 40px;
               padding: 0;
               border: 1px solid rgba(224, 242, 254, 0.28);
               border-radius: 8px;
@@ -4055,10 +4129,113 @@ class HouseCard extends HTMLElement {
               text-decoration: underline;
               text-underline-offset: 3px;
           }
-          .laundry-dialog__metrics,
           .power-dialog__metrics {
               grid-template-columns: repeat(3, minmax(0, 1fr));
               gap: 10px;
+          }
+          .laundry-dialog__hero {
+              display: grid;
+              gap: 8px;
+          }
+          .laundry-dialog__summary {
+              display: flex;
+              align-items: baseline;
+              justify-content: space-between;
+              gap: 12px;
+          }
+          .laundry-dialog__status {
+              display: inline-flex;
+              align-items: center;
+              gap: 6px;
+              flex: 0 0 auto;
+              padding: 3px 9px;
+              border-radius: 999px;
+              background: rgba(224, 242, 254, 0.1);
+              color: rgba(224, 242, 254, 0.85);
+              font-size: 0.7rem;
+              font-weight: 650;
+          }
+          .laundry-dialog__status::before {
+              content: "";
+              width: 6px;
+              height: 6px;
+              border-radius: 50%;
+              background: currentColor;
+          }
+          .laundry-dialog__status[data-state="running"] {
+              background: rgba(125, 211, 252, 0.14);
+              color: #7dd3fc;
+          }
+          .laundry-dialog__status[data-state="paused"] {
+              background: rgba(251, 191, 36, 0.14);
+              color: #fbbf24;
+          }
+          .laundry-dialog__status[data-state="complete"] {
+              background: rgba(74, 222, 128, 0.14);
+              color: #4ade80;
+          }
+          .laundry-dialog__status[data-state="error"] {
+              background: rgba(248, 113, 113, 0.14);
+              color: #f87171;
+          }
+          .laundry-dialog__remaining {
+              color: #ffffff;
+              font-size: 1.55rem;
+              font-weight: 700;
+              font-variant-numeric: tabular-nums;
+              line-height: 1.1;
+          }
+          .laundry-dialog__remaining[hidden],
+          .laundry-dialog__progress-block[hidden] {
+              display: none;
+          }
+          .laundry-dialog__progress-block {
+              display: grid;
+              gap: 6px;
+          }
+          .laundry-dialog__progress {
+              height: 4px;
+              border-radius: 999px;
+              background: rgba(224, 242, 254, 0.14);
+              overflow: hidden;
+          }
+          .laundry-dialog__progress-fill {
+              display: block;
+              width: 0;
+              height: 100%;
+              border-radius: inherit;
+              background: #7dd3fc;
+              transition: width 240ms ease-out;
+          }
+          .laundry-dialog__progress-block[data-state="paused"] .laundry-dialog__progress-fill {
+              background: #fbbf24;
+          }
+          .laundry-dialog__progress-block[data-state="complete"] .laundry-dialog__progress-fill {
+              background: #4ade80;
+          }
+          .laundry-dialog__progress-caption {
+              margin: 0;
+              color: rgba(224, 242, 254, 0.78);
+              font-size: 0.72rem;
+              font-variant-numeric: tabular-nums;
+          }
+          .laundry-dialog__metrics {
+              grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+              gap: 12px;
+              margin-top: 4px;
+          }
+          .laundry-dialog__metrics .aircraft-dialog__row span {
+              font-size: 0.72rem;
+              overflow-wrap: anywhere;
+          }
+          .laundry-dialog__metrics .aircraft-dialog__row b {
+              font-size: 0.85rem;
+          }
+          .laundry-dialog__open {
+              box-sizing: border-box;
+              min-height: 44px;
+              padding: 10px 0;
+              margin-top: 4px;
           }
           .aircraft-dialog__link[hidden] {
               display: none;
@@ -4070,7 +4247,8 @@ class HouseCard extends HTMLElement {
           }
           @media (prefers-reduced-motion: reduce) {
               .aircraft-target__button,
-              .aircraft-target__button svg {
+              .aircraft-target__button svg,
+              .laundry-dialog__progress-fill {
                   transition: none;
               }
           }
@@ -4790,17 +4968,16 @@ class HouseCard extends HTMLElement {
                   </svg>
                 </button>
               </div>
-              <div class="aircraft-dialog__route-line" role="group" aria-label="Program and phase">
-                <div class="aircraft-dialog__endpoint">
-                  <span class="laundry-dialog__program"></span>
-                  <small class="aircraft-dialog__airport-code">Program</small>
+              <div class="laundry-dialog__hero" aria-live="polite">
+                <div class="laundry-dialog__summary">
+                  <span class="laundry-dialog__status"></span>
+                  <strong class="laundry-dialog__remaining" hidden></strong>
                 </div>
-                <svg class="aircraft-dialog__route-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M4 11h12.17l-5.59-5.59L12 4l8 8-8 8-1.41-1.41L16.17 13H4z"></path>
-                </svg>
-                <div class="aircraft-dialog__endpoint">
-                  <span class="laundry-dialog__phase"></span>
-                  <small class="aircraft-dialog__airport-code">Phase</small>
+                <div class="laundry-dialog__progress-block" hidden>
+                  <div class="laundry-dialog__progress" role="progressbar" aria-label="Cycle progress" aria-valuemin="0" aria-valuemax="100">
+                    <span class="laundry-dialog__progress-fill"></span>
+                  </div>
+                  <p class="laundry-dialog__progress-caption"></p>
                 </div>
               </div>
               <div class="aircraft-dialog__metrics laundry-dialog__metrics"></div>

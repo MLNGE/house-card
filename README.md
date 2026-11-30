@@ -161,7 +161,9 @@ power_station_height: 18  # Height %
 # The card discovers each appliance's machine status, remaining time, total program
 # time, and start button from the selected device's ConnectLife entities.
 # Cycle progress is derived from remaining time / total program time while a cycle runs.
-# Tap an appliance to open a details dialog with its program, phase, progress, and sensor data.
+# Tap an appliance to open a details dialog: live state and remaining time with a progress bar,
+# plus door, temperature, energy, water, and spin-speed readings (with units). Program and phase
+# labels appear only when the integration exposes readable names; raw numeric IDs are omitted.
 # The dialog's "Open device page" link goes to the appliance's Home Assistant device page.
 # washer_device_id: <connectlife washer device id>
 # dryer_device_id: <connectlife dryer device id>
