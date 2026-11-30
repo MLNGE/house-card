@@ -372,6 +372,12 @@ Examples:
 
 ## Changelog
 
+### v2.1.6
+- Open power-station details in the same dialog box as flights and appliances when the tile is clicked
+- Show input and output power, status, battery, remaining time, temperature, and AC/USB output state
+- Add a device page link, live updates, and the shared close, Escape, and outside-click behavior
+- Replace the previous `browser_mod` / More Info popup fallback for tile clicks
+
 ### v2.1.5
 - Lay out the power-station tile like the appliance tiles: power-station icon on the left, stats above, battery bar and percentage at the bottom
 - Shorten the power labels to `I` and `O` and tighten spacing so long titles and values fit on small tiles

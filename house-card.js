@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.5
+ * @version 2.1.6
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -973,6 +973,7 @@ class HouseCard extends HTMLElement {
     _setSelectedAircraft(id) {
       const previousId = this._selectedAircraftId;
       if (id !== null && this._selectedLaundryRole !== null) this._closeLaundryDialog(false);
+      if (id !== null && this._powerDialogOpen) this._closePowerStationDialog();
       this._selectedAircraftId = id;
       this._aircraftTargets.forEach((target, targetId) => {
         const selected = targetId === id;
@@ -2275,6 +2276,7 @@ class HouseCard extends HTMLElement {
                     existingTile.style.height = `${height}%`;
                 }
             }
+            if (this._powerDialogOpen) this._updatePowerStationDialog(data);
             return;
         }
         this._lastPowerStationData = hash;
@@ -2282,6 +2284,7 @@ class HouseCard extends HTMLElement {
 
                 if (!data.hasData) {
                         container.innerHTML = '';
+                        if (this._powerDialogOpen) this._closePowerStationDialog();
                         return;
                 }
 
@@ -2331,6 +2334,7 @@ class HouseCard extends HTMLElement {
           </div>`;
 
         this._attachPowerStationHandlers(container);
+        if (this._powerDialogOpen) this._updatePowerStationDialog(data);
     }
 
     _getLaundryState(entityId) {
@@ -2480,6 +2484,7 @@ class HouseCard extends HTMLElement {
         if (!layer) return;
         if (!(this._lastLaundryAppliances || []).some((item) => item.role === role)) return;
         if (this._selectedAircraftId !== null) this._setSelectedAircraft(null);
+        if (this._powerDialogOpen) this._closePowerStationDialog();
         this._selectedLaundryRole = role;
         layer.hidden = false;
         this._updateLaundryTile();
@@ -2738,7 +2743,7 @@ class HouseCard extends HTMLElement {
             e.stopPropagation();
             const deviceId = tile.getAttribute('data-device-id') || null;
             const entityId = tile.getAttribute('data-entity') || null;
-            this._openPowerStationPopup(deviceId, entityId);
+            this._openPowerStationDialog(deviceId, entityId);
         };
 
         const handleCancel = (e) => {
@@ -2855,57 +2860,70 @@ class HouseCard extends HTMLElement {
         }, 150);
     }
 
-    _openPowerStationPopup(deviceId, legacyEntityId = null) {
+    _openPowerStationDialog(deviceId, legacyEntityId = null) {
+        const layer = this._powerDialogLayer;
+        if (!layer) return;
         const data = this._buildPowerStationStats();
-        const infoEntities = data.stats
-            .filter((item) => item.entityId && this._getPowerStationState(item.entityId))
-            .map((item) => ({ entity: item.entityId }));
+        if (!data.hasData && !data.deviceId && !legacyEntityId) return;
+        if (this._selectedAircraftId !== null) this._setSelectedAircraft(null);
+        if (this._selectedLaundryRole !== null) this._closeLaundryDialog(false);
+        this._powerDialogOpen = true;
+        this._powerDialogDeviceId = deviceId || data.deviceId || null;
+        layer.hidden = false;
+        this._updatePowerStationDialog(data);
+        layer.querySelector('.aircraft-dialog__close').focus();
+    }
 
-        const cards = [
-            {
-                type: 'entities',
-                title: data.title,
-                show_header_toggle: false,
-                entities: infoEntities
-            }
-        ];
+    _closePowerStationDialog() {
+        this._powerDialogOpen = false;
+        if (this._powerDialogLayer) this._powerDialogLayer.hidden = true;
+    }
 
-        const graphEntities = data.stats
-            .filter((item) => ['battery', 'total_input_power', 'total_output_power', 'temperature'].includes(item.suffix) && item.entityId && this._getPowerStationState(item.entityId))
-            .map((item) => ({ entity: item.entityId }));
+    _updatePowerStationDialog(data = this._buildPowerStationStats()) {
+        const layer = this._powerDialogLayer;
+        if (!layer || !this._powerDialogOpen) return;
+        const dialog = layer.querySelector('.aircraft-dialog');
+        const deviceId = this._powerDialogDeviceId || data.deviceId || '';
+        const title = this._getPowerStationDeviceName(deviceId) || data.title || 'Power Station';
+        const status = this._getPowerStationTitle(data, data.title || 'Power Station');
+        const input = data.summary?.input || '';
+        const output = data.summary?.output || '';
+        const switchText = (value) => value === 'on' ? 'On' : value === 'off' ? 'Off' : '';
+        const rows = [
+            ['Status', status],
+            ['Battery', data.summary?.battery],
+            ['Remaining', data.summary?.remaining],
+            ['Temperature', data.summary?.temperature],
+            ['AC output', switchText(this._getPowerStationState(data.entities?.ac_output)?.state)],
+            ['USB output', switchText(this._getPowerStationState(data.entities?.usb_output)?.state)]
+        ].filter(([, value]) => value && value !== '—');
 
-        if (graphEntities.length > 0) {
-            cards.push({
-                type: 'history-graph',
-                title: 'Recent Trends',
-                entities: graphEntities,
-                hours_to_show: 24
-            });
-        }
+        const infoKey = [title, input, output, ...rows.flat(), deviceId].join('|');
+        if (dialog.dataset.infoKey === infoKey) return;
+        dialog.dataset.infoKey = infoKey;
 
-        if (!data.hasData) {
-            cards.unshift({
-                type: 'markdown',
-                content: `### ${data.title}\n\nNo available power station entities were found for the selected device.`
-            });
-        }
+        dialog.setAttribute('aria-label', `${title} details`);
+        dialog.querySelector('.power-dialog__title').textContent = title;
+        dialog.querySelector('.power-dialog__input').textContent = input || '—';
+        dialog.querySelector('.power-dialog__output').textContent = output || '—';
+        dialog.querySelector('.aircraft-dialog__route-arrow').hidden = !(input && output);
 
-        if (this._hass?.services?.browser_mod?.popup) {
-            this._hass.callService('browser_mod', 'popup', {
-                title: data.title,
-                size: 'wide',
-                content: {
-                    type: 'vertical-stack',
-                    cards
-                }
-            });
-            return;
-        }
+        const metrics = dialog.querySelector('.power-dialog__metrics');
+        metrics.replaceChildren(...rows.map(([label, value]) => {
+            const row = document.createElement('div');
+            row.className = 'aircraft-dialog__row';
+            const labelElement = document.createElement('span');
+            labelElement.textContent = label;
+            const valueElement = document.createElement('b');
+            valueElement.textContent = value;
+            row.append(labelElement, valueElement);
+            return row;
+        }));
 
-        const fallbackEntity = infoEntities[0]?.entity || legacyEntityId;
-        if (fallbackEntity) {
-            this._fireMoreInfo(fallbackEntity);
-        }
+        const link = dialog.querySelector('.power-dialog__open');
+        link.hidden = !deviceId;
+        if (deviceId) link.setAttribute('href', `/config/devices/device/${encodeURIComponent(deviceId)}`);
+        else link.removeAttribute('href');
     }
 
     // ───────────────────────────────────────────────────────────────────────────
@@ -3991,7 +4009,8 @@ class HouseCard extends HTMLElement {
               text-decoration: underline;
               text-underline-offset: 3px;
           }
-          .laundry-dialog__metrics {
+          .laundry-dialog__metrics,
+          .power-dialog__metrics {
               grid-template-columns: repeat(3, minmax(0, 1fr));
               gap: 10px;
           }
@@ -4738,6 +4757,33 @@ class HouseCard extends HTMLElement {
               <a class="aircraft-dialog__link laundry-dialog__open" hidden>Open device page</a>
             </section>
           </div>
+          <div id="powerDialogLayer" class="aircraft-dialog-layer" hidden>
+            <section class="aircraft-dialog power-dialog" role="dialog" aria-modal="false" aria-label="Power station details" tabindex="-1">
+              <div class="aircraft-dialog__header">
+                <strong class="aircraft-dialog__callsign power-dialog__title"></strong>
+                <button type="button" class="aircraft-dialog__close" aria-label="Close power station details">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z"></path>
+                  </svg>
+                </button>
+              </div>
+              <div class="aircraft-dialog__route-line" role="group" aria-label="Power flow">
+                <div class="aircraft-dialog__endpoint">
+                  <span class="power-dialog__input"></span>
+                  <small class="aircraft-dialog__airport-code">Input</small>
+                </div>
+                <svg class="aircraft-dialog__route-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M4 11h12.17l-5.59-5.59L12 4l8 8-8 8-1.41-1.41L16.17 13H4z"></path>
+                </svg>
+                <div class="aircraft-dialog__endpoint">
+                  <span class="power-dialog__output"></span>
+                  <small class="aircraft-dialog__airport-code">Output</small>
+                </div>
+              </div>
+              <div class="aircraft-dialog__metrics power-dialog__metrics"></div>
+              <a class="aircraft-dialog__link power-dialog__open" hidden>Open device page</a>
+            </section>
+          </div>
           <div class="power-stations-layer"></div>
           <div class="laundry-layer"></div>
           <div class="thermostat-badges-layer"></div>
@@ -4756,6 +4802,9 @@ class HouseCard extends HTMLElement {
       this._aircraftLayer = this.shadowRoot.getElementById('aircraftInteractionLayer');
       this._aircraftDialogLayer = this.shadowRoot.getElementById('aircraftDialogLayer');
       this._laundryDialogLayer = this.shadowRoot.getElementById('laundryDialogLayer');
+      this._powerDialogLayer = this.shadowRoot.getElementById('powerDialogLayer');
+      this._powerDialogOpen = false;
+      this._powerDialogDeviceId = null;
       this._selectedLaundryRole = null;
       this._aircraftTargets = new Map();
       this._selectedAircraftId = null;
@@ -4786,6 +4835,25 @@ class HouseCard extends HTMLElement {
           window.location.assign(path);
         }
       });
+      this._powerDialogLayer.querySelector('.aircraft-dialog__close').addEventListener('click', () => {
+        this._closePowerStationDialog();
+      });
+      this._powerDialogLayer.querySelector('.aircraft-dialog').addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        this._closePowerStationDialog();
+      });
+      this._powerDialogLayer.querySelector('.power-dialog__open').addEventListener('click', (event) => {
+        const path = event.currentTarget.getAttribute('href');
+        if (!path) return;
+        event.preventDefault();
+        try {
+          window.history.pushState(null, '', path);
+          window.dispatchEvent(new Event('location-changed'));
+        } catch {
+          window.location.assign(path);
+        }
+      });
       this._aircraftLayer.addEventListener('click', (event) => {
         const button = event.target.closest('.aircraft-target__button');
         if (!button) return;
@@ -4805,6 +4873,7 @@ class HouseCard extends HTMLElement {
         ) return;
         if (this._selectedAircraftId !== null) this._setSelectedAircraft(null);
         if (this._selectedLaundryRole !== null) this._closeLaundryDialog(false);
+        if (this._powerDialogOpen) this._closePowerStationDialog();
       });
       this._canvas = this.shadowRoot.getElementById('weatherCanvas');
       this._ctx = this._canvas.getContext('2d');
