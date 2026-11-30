@@ -43,7 +43,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 - 🖼️ **Seasonal Images** - Automatic day/night and seasonal background changes
 - 🎄 **Christmas Mode** - Special images from Dec 14 - Jan 14
 - 🔋 **Power Station Tile** - Live stats overlay with long-press context menu to toggle AC output and USB output switches
-- 🧺 **ConnectLife Washer & Dryer Tile** - Pick the washer and dryer from the ConnectLife devices dropdown; the card discovers their status, remaining time, cycle progress, and start button. Drum and airflow animations follow their states, and the progress ring is derived from remaining and total program time, showing an indeterminate sweep while running without time data. Tapping opens the start button's More Info dialog.
+- 🧺 **ConnectLife Washer & Dryer Tile** - Pick the washer and dryer from the ConnectLife devices dropdown; the card discovers their status, remaining time, cycle progress, and start button. Drum and airflow animations follow their states, and the progress ring is derived from remaining and total program time, showing an indeterminate sweep while running without time data. Tapping opens a details dialog with the selected program, phase, status, progress, remaining time, temperature, door, energy, and water where available; it links to the controls entity in Home Assistant.
 - ⏱️ **Quick Countdown Presets** - Set a switch countdown to 15, 30, or 45 minutes with one tap
 
 ## Required Integrations
@@ -161,7 +161,7 @@ power_station_height: 18  # Height %
 # The card discovers each appliance's machine status, remaining time, total program
 # time, and start button from the selected device's ConnectLife entities.
 # Cycle progress is derived from remaining time / total program time while a cycle runs.
-# Tap an appliance to open its start button's More Info dialog.
+# Tap an appliance to open a details dialog with its program, phase, progress, and sensor data.
 # washer_device_id: <connectlife washer device id>
 # dryer_device_id: <connectlife dryer device id>
 laundry_tile_x: 72       # Horizontal position % (0 = left, 100 = right)
@@ -370,6 +370,12 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.1.2
+- Open an appliance details dialog when tapping the washer or dryer, reusing the flight dialog box
+- Show the selected program, phase, status, progress, remaining time, temperature, door, energy, water, and spin speed where available
+- Keep the dialog in sync with live state and close it with the close button, Escape, or a click outside
+- Add an "Open in Home Assistant" action for the appliance controls
 
 ### v2.1.1
 - Shrink the washer and dryer tile to a compact 24% x 16% default, with 16-100% width and 10-50% height sliders

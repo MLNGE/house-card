@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.1
+ * @version 2.1.2
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -972,6 +972,7 @@ class HouseCard extends HTMLElement {
 
     _setSelectedAircraft(id) {
       const previousId = this._selectedAircraftId;
+      if (id !== null && this._selectedLaundryRole !== null) this._closeLaundryDialog(false);
       this._selectedAircraftId = id;
       this._aircraftTargets.forEach((target, targetId) => {
         const selected = targetId === id;
@@ -2350,11 +2351,14 @@ class HouseCard extends HTMLElement {
         return Object.keys(this._hass.states).filter((entityId) => this._hass.entities[entityId]?.device_id === deviceId);
     }
 
-    _findLaundryEntityId(entityIds, suffix, domain) {
+    _findLaundryEntityId(entityIds, suffix, domains, excludeSuffixes = []) {
         const suffixToken = `_${suffix}`;
+        const allowed = Array.isArray(domains) ? domains : [domains];
         return entityIds.find((entityId) => {
             const [entityDomain, objectId] = entityId.split('.');
-            return entityDomain === domain && objectId.endsWith(suffixToken);
+            return allowed.includes(entityDomain)
+                && objectId.endsWith(suffixToken)
+                && !excludeSuffixes.some((excluded) => objectId.endsWith(excluded));
         }) || null;
     }
 
@@ -2370,6 +2374,15 @@ class HouseCard extends HTMLElement {
             remaining: this._findLaundryEntityId(entityIds, LAUNDRY_ENTITY_SUFFIXES.remaining, 'sensor'),
             total: this._findLaundryEntityId(entityIds, LAUNDRY_ENTITY_SUFFIXES.total, 'sensor'),
             start: this._findLaundryEntityId(entityIds, LAUNDRY_ENTITY_SUFFIXES.start, 'button'),
+            program: this._findLaundryEntityId(entityIds, 'selected_program', ['sensor', 'select'], ['_of_selected_program']),
+            phase: this._findLaundryEntityId(entityIds, 'current_program_phase', 'sensor'),
+            temperature: this._findLaundryEntityId(entityIds, 'temperature', ['sensor', 'select']),
+            door: this._findLaundryEntityId(entityIds, 'door_status', ['sensor', 'binary_sensor'])
+                || this._findLaundryEntityId(entityIds, 'door', ['binary_sensor', 'sensor']),
+            energy: this._findLaundryEntityId(entityIds, 'electricity_consumption', 'sensor'),
+            water: this._findLaundryEntityId(entityIds, 'water_consumption', 'sensor'),
+            spin: this._findLaundryEntityId(entityIds, 'default_spin_speed', ['sensor', 'select'])
+                || this._findLaundryEntityId(entityIds, 'spin_speed', ['select', 'sensor']),
             name: this._getLaundryDeviceName(deviceId)
         };
     }
@@ -2403,6 +2416,8 @@ class HouseCard extends HTMLElement {
         button.type = 'button';
         button.className = `laundry-appliance laundry-appliance--${role}`;
         button.dataset.role = role;
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.setAttribute('aria-expanded', 'false');
         button.innerHTML = `
             <span class="laundry-appliance__machine" aria-hidden="true">
                 <span class="laundry-appliance__panel">
@@ -2437,8 +2452,89 @@ class HouseCard extends HTMLElement {
             if (!appliance || !container.contains(appliance)) return;
             event.preventDefault();
             event.stopPropagation();
-            this._fireMoreInfo(appliance.dataset.controlEntity || appliance.dataset.statusEntity);
+            this._openLaundryDialog(appliance.dataset.role);
         });
+    }
+
+    _formatLaundryEntityValue(entityId) {
+        const state = this._getLaundryState(entityId);
+        if (!state) return '';
+        const raw = String(state.state).trim();
+        if (!raw || raw === 'unknown' || raw === 'unavailable') return '';
+        const text = raw.replace(/[_-]+/g, ' ');
+        const label = text.charAt(0).toUpperCase() + text.slice(1);
+        const unit = String(state.attributes?.unit_of_measurement || '').trim();
+        return unit ? `${label} ${unit}` : label;
+    }
+
+    _openLaundryDialog(role) {
+        const layer = this._laundryDialogLayer;
+        if (!layer) return;
+        if (!(this._lastLaundryAppliances || []).some((item) => item.role === role)) return;
+        if (this._selectedAircraftId !== null) this._setSelectedAircraft(null);
+        this._selectedLaundryRole = role;
+        layer.hidden = false;
+        this._updateLaundryTile();
+        layer.querySelector('.aircraft-dialog__close').focus();
+    }
+
+    _closeLaundryDialog(returnFocus = true) {
+        const role = this._selectedLaundryRole;
+        this._selectedLaundryRole = null;
+        if (this._laundryDialogLayer) this._laundryDialogLayer.hidden = true;
+        this.shadowRoot.querySelectorAll('.laundry-appliance').forEach((button) => {
+            button.setAttribute('aria-expanded', 'false');
+        });
+        if (returnFocus && role) {
+            this.shadowRoot.querySelector(`.laundry-appliance[data-role="${role}"]`)?.focus();
+        }
+    }
+
+    _updateLaundryDialog(item, status, progress, remaining) {
+        const layer = this._laundryDialogLayer;
+        if (!layer) return;
+        const dialog = layer.querySelector('.aircraft-dialog');
+        const statusEntity = this._getLaundryState(item.status);
+        const name = item.name || statusEntity?.attributes?.friendly_name || item.fallbackName;
+        const program = this._formatLaundryEntityValue(item.program);
+        const phase = this._formatLaundryEntityValue(item.phase);
+        const rows = [
+            ['Status', status.label],
+            ['Remaining', remaining],
+            ['Progress', progress === null ? '—' : `${Math.round(progress)}%`],
+            ['Total time', this._formatLaundryEntityValue(item.total)],
+            ['Temperature', this._formatLaundryEntityValue(item.temperature)],
+            ['Door', this._formatLaundryEntityValue(item.door)],
+            ['Energy', this._formatLaundryEntityValue(item.energy)],
+            ['Water', this._formatLaundryEntityValue(item.water)],
+            ['Spin speed', this._formatLaundryEntityValue(item.spin)]
+        ].filter(([, value]) => value);
+
+        const infoKey = [name, program, phase, ...rows.flat()].join('|');
+        if (dialog.dataset.infoKey === infoKey) return;
+        dialog.dataset.infoKey = infoKey;
+
+        dialog.setAttribute('aria-label', `${name} details`);
+        dialog.querySelector('.laundry-dialog__title').textContent = name;
+        dialog.querySelector('.laundry-dialog__program').textContent = program || 'No program selected';
+        dialog.querySelector('.laundry-dialog__phase').textContent = phase || '—';
+        dialog.querySelector('.aircraft-dialog__route-arrow').hidden = !(program && phase);
+
+        const metrics = dialog.querySelector('.laundry-dialog__metrics');
+        metrics.replaceChildren(...rows.map(([label, value]) => {
+            const row = document.createElement('div');
+            row.className = 'aircraft-dialog__row';
+            const labelElement = document.createElement('span');
+            labelElement.textContent = label;
+            const valueElement = document.createElement('b');
+            valueElement.textContent = value;
+            row.append(labelElement, valueElement);
+            return row;
+        }));
+
+        const entityId = item.start || item.status || '';
+        layer.dataset.entityId = entityId;
+        dialog.querySelector('.laundry-dialog__open').hidden = !entityId;
     }
 
     _updateLaundryTile() {
@@ -2457,11 +2553,14 @@ class HouseCard extends HTMLElement {
             container.replaceChildren();
             this._lastLaundryConfig = null;
             this._lastLaundryStatuses = { washer: null, dryer: null };
+            this._lastLaundryAppliances = [];
+            if (this._selectedLaundryRole !== null) this._closeLaundryDialog(false);
             return;
         }
+        this._lastLaundryAppliances = appliances;
 
-        const configHash = JSON.stringify(appliances.map(({ role, deviceId, status, remaining, total, start, name }) =>
-            [role, deviceId, status, remaining, total, start, name]
+        const configHash = JSON.stringify(appliances.map(({ role, deviceId, status, remaining, total, start, program, phase, temperature, door, energy, water, spin, name }) =>
+            [role, deviceId, status, remaining, total, start, program, phase, temperature, door, energy, water, spin, name]
         ));
         let tile = container.querySelector('.laundry-appliances-tile');
         if (this._lastLaundryConfig !== configHash || !tile) {
@@ -2497,6 +2596,7 @@ class HouseCard extends HTMLElement {
             if (!button) return;
             button.dataset.statusEntity = item.status || '';
             button.dataset.controlEntity = item.start || '';
+            button.setAttribute('aria-expanded', String(this._selectedLaundryRole === item.role));
 
             const statusEntity = this._getLaundryState(item.status);
             const status = this._normalizeLaundryStatus(statusEntity?.state);
@@ -2547,7 +2647,15 @@ class HouseCard extends HTMLElement {
             const remainingElement = button.querySelector('.laundry-appliance__remaining');
             remainingElement.textContent = remaining;
             remainingElement.hidden = !remaining;
+
+            if (this._selectedLaundryRole === item.role) {
+                this._updateLaundryDialog(item, status, determinateProgress, remaining);
+            }
         });
+
+        if (this._selectedLaundryRole !== null && !appliances.some((item) => item.role === this._selectedLaundryRole)) {
+            this._closeLaundryDialog(false);
+        }
     }
 
     _attachPowerStationHandlers(container) {
@@ -3872,6 +3980,18 @@ class HouseCard extends HTMLElement {
               text-decoration: underline;
               text-underline-offset: 3px;
           }
+          button.aircraft-dialog__link {
+              padding: 0;
+              border: 0;
+              background: none;
+              font: inherit;
+              cursor: pointer;
+              text-align: left;
+          }
+          .laundry-dialog__metrics {
+              grid-template-columns: repeat(3, minmax(0, 1fr));
+              gap: 10px;
+          }
           .aircraft-dialog__link[hidden] {
               display: none;
           }
@@ -4528,6 +4648,33 @@ class HouseCard extends HTMLElement {
               </a>
             </section>
           </div>
+          <div id="laundryDialogLayer" class="aircraft-dialog-layer" hidden>
+            <section class="aircraft-dialog laundry-dialog" role="dialog" aria-modal="false" aria-label="Appliance details" tabindex="-1">
+              <div class="aircraft-dialog__header">
+                <strong class="aircraft-dialog__callsign laundry-dialog__title"></strong>
+                <button type="button" class="aircraft-dialog__close" aria-label="Close appliance details">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z"></path>
+                  </svg>
+                </button>
+              </div>
+              <div class="aircraft-dialog__route-line" role="group" aria-label="Program and phase">
+                <div class="aircraft-dialog__endpoint">
+                  <span class="laundry-dialog__program"></span>
+                  <small class="aircraft-dialog__airport-code">Program</small>
+                </div>
+                <svg class="aircraft-dialog__route-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M4 11h12.17l-5.59-5.59L12 4l8 8-8 8-1.41-1.41L16.17 13H4z"></path>
+                </svg>
+                <div class="aircraft-dialog__endpoint">
+                  <span class="laundry-dialog__phase"></span>
+                  <small class="aircraft-dialog__airport-code">Phase</small>
+                </div>
+              </div>
+              <div class="aircraft-dialog__metrics laundry-dialog__metrics"></div>
+              <button type="button" class="aircraft-dialog__link laundry-dialog__open" hidden>Open in Home Assistant</button>
+            </section>
+          </div>
           <div class="power-stations-layer"></div>
           <div class="laundry-layer"></div>
           <div class="thermostat-badges-layer"></div>
@@ -4545,6 +4692,8 @@ class HouseCard extends HTMLElement {
       `;
       this._aircraftLayer = this.shadowRoot.getElementById('aircraftInteractionLayer');
       this._aircraftDialogLayer = this.shadowRoot.getElementById('aircraftDialogLayer');
+      this._laundryDialogLayer = this.shadowRoot.getElementById('laundryDialogLayer');
+      this._selectedLaundryRole = null;
       this._aircraftTargets = new Map();
       this._selectedAircraftId = null;
       this._aircraftDialogLayer.querySelector('.aircraft-dialog__close').addEventListener('click', () => {
@@ -4554,6 +4703,18 @@ class HouseCard extends HTMLElement {
         if (event.key !== 'Escape') return;
         event.preventDefault();
         this._setSelectedAircraft(null);
+      });
+      this._laundryDialogLayer.querySelector('.aircraft-dialog__close').addEventListener('click', () => {
+        this._closeLaundryDialog();
+      });
+      this._laundryDialogLayer.querySelector('.aircraft-dialog').addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        this._closeLaundryDialog();
+      });
+      this._laundryDialogLayer.querySelector('.laundry-dialog__open').addEventListener('click', () => {
+        const entityId = this._laundryDialogLayer.dataset.entityId;
+        if (entityId) this._fireMoreInfo(entityId);
       });
       this._aircraftLayer.addEventListener('click', (event) => {
         const button = event.target.closest('.aircraft-target__button');
@@ -4573,6 +4734,7 @@ class HouseCard extends HTMLElement {
           event.target.closest('.aircraft-dialog')
         ) return;
         if (this._selectedAircraftId !== null) this._setSelectedAircraft(null);
+        if (this._selectedLaundryRole !== null) this._closeLaundryDialog(false);
       });
       this._canvas = this.shadowRoot.getElementById('weatherCanvas');
       this._ctx = this._canvas.getContext('2d');
