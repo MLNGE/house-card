@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.13
+ * @version 2.1.14
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2450,16 +2450,68 @@ class HouseCard extends HTMLElement {
         button.dataset.role = role;
         button.setAttribute('aria-haspopup', 'dialog');
         button.setAttribute('aria-expanded', 'false');
+        const isDryer = role === 'dryer';
+        const drum = isDryer
+            ? `<g class="laundry-appliance__drum">
+                        <circle cx="34" cy="41.5" r="16.4" fill="none"></circle>
+                        <path d="M34 30.4 a 11.2 11.2 0 0 1 9.6 5.6" fill="none" stroke="#ffc272" stroke-width="1.7" stroke-linecap="round" opacity=".9"></path>
+                        <path d="M44.2 39.8 a 11.2 11.2 0 0 1 -3.6 12.6" fill="none" stroke="#ffc272" stroke-width="1.7" stroke-linecap="round" opacity=".7"></path>
+                        <path d="M26.4 50.4 a 11.2 11.2 0 0 1 -3.1 -6.6" fill="none" stroke="#ffc272" stroke-width="1.7" stroke-linecap="round" opacity=".5"></path>
+                    </g>`
+            : `<path d="M15 48.5 c3.2,-2.5 6.4,-2.5 9.6,0 s6.4,2.5 9.6,0 s6.4,-2.5 9.6,0 s6.4,2.5 9.6,0 V60 H15 Z" fill="#4aa8bf" opacity=".55"></path>
+                    <path d="M15 48.5 c3.2,-2.5 6.4,-2.5 9.6,0 s6.4,2.5 9.6,0 s6.4,-2.5 9.6,0 s6.4,2.5 9.6,0" fill="none" stroke="#d6f6fa" stroke-width=".9" opacity=".7"></path>
+                    <g class="laundry-appliance__drum">
+                        <circle cx="34" cy="41.5" r="16.4" fill="none"></circle>
+                        <path d="M34 36.6 a 6.5 6.5 0 0 1 6.4 5.6" fill="none" stroke="#cfeff5" stroke-width="1.1" stroke-linecap="round" opacity=".5"></path>
+                        <path d="M27.4 45.6 a 6.5 6.5 0 0 1 -1.2 -4.4" fill="none" stroke="#cfeff5" stroke-width="1.1" stroke-linecap="round" opacity=".4"></path>
+                        <circle cx="24.5" cy="52.4" r="1.15" fill="#e9fdff" opacity=".6"></circle>
+                        <circle cx="40.5" cy="54.2" r=".9" fill="#e9fdff" opacity=".5"></circle>
+                    </g>`;
         button.innerHTML = `
             <span class="laundry-appliance__machine" aria-hidden="true">
-                <span class="laundry-appliance__panel">
-                    <span class="laundry-appliance__display"></span>
-                    <span class="laundry-appliance__dial"></span>
-                </span>
-                <span class="laundry-appliance__door">
-                    <span class="laundry-appliance__drum"></span>
-                    <span class="laundry-appliance__airflow"></span>
-                </span>
+                <svg class="laundry-appliance__icon" viewBox="0 0 68 72" focusable="false">
+                    <defs>
+                        <linearGradient id="hcLaundryBody-${role}" x1="0" y1="0" x2=".42" y2="1">
+                            <stop offset="0" stop-color="#fdfeff"></stop>
+                            <stop offset=".5" stop-color="#e9f0f4"></stop>
+                            <stop offset="1" stop-color="#c2d1d9"></stop>
+                        </linearGradient>
+                        <linearGradient id="hcLaundryPanel-${role}" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stop-color="#e2ebef"></stop>
+                            <stop offset="1" stop-color="#bacad3"></stop>
+                        </linearGradient>
+                        <linearGradient id="hcLaundryRim-${role}" x1=".15" y1="0" x2=".85" y2="1">
+                            <stop offset="0" stop-color="#fdfefe"></stop>
+                            <stop offset=".45" stop-color="#dde7ec"></stop>
+                            <stop offset="1" stop-color="#a4b7c1"></stop>
+                        </linearGradient>
+                        <radialGradient id="hcLaundryGlass-${role}" cx=".34" cy=".26" r=".92">
+                            <stop offset="0" stop-color="${isDryer ? '#aebac0' : '#b3d4e0'}"></stop>
+                            <stop offset=".42" stop-color="${isDryer ? '#4e4c48' : '#527785'}"></stop>
+                            <stop offset="1" stop-color="${isDryer ? '#16171a' : '#12222b'}"></stop>
+                        </radialGradient>
+                        <clipPath id="hcLaundryGlassClip-${role}"><circle cx="34" cy="41.5" r="16.4"></circle></clipPath>
+                    </defs>
+                    <rect x="12" y="64" width="11" height="4.6" rx="1.8" fill="#8496a0"></rect>
+                    <rect x="45" y="64" width="11" height="4.6" rx="1.8" fill="#8496a0"></rect>
+                    <rect x="2" y="1.5" width="64" height="64" rx="8.5" fill="url(#hcLaundryBody-${role})" stroke="rgba(14,28,36,.45)" stroke-width=".9"></rect>
+                    <rect x="6.5" y="5" width="55" height="10.5" rx="4.2" fill="url(#hcLaundryPanel-${role})" stroke="rgba(30,50,60,.24)" stroke-width=".8"></rect>
+                    <rect x="10.5" y="7.2" width="23" height="6.1" rx="1.8" fill="#203845"></rect>
+                    <rect x="12.6" y="9.1" width="7" height="1.3" rx=".65" fill="${isDryer ? '#f3c96b' : '#8ee3ea'}"></rect>
+                    <rect x="12.6" y="11" width="4.4" height="1" rx=".5" fill="rgba(255,255,255,.45)"></rect>
+                    <circle cx="51.5" cy="10.25" r="4.7" fill="#a6b7c0" stroke="#6f828c" stroke-width=".9"></circle>
+                    <circle cx="51.5" cy="10.25" r="2.9" fill="#eaf1f4"></circle>
+                    <path d="M51.5 10.25 L49.6 8" stroke="#5a6e78" stroke-width="1.2" stroke-linecap="round"></path>
+                    <path d="M5 16.4 H63" stroke="rgba(28,48,58,.14)" stroke-width=".8"></path>
+                    <circle cx="34" cy="41.5" r="19.6" fill="url(#hcLaundryRim-${role})" stroke="rgba(16,30,38,.5)" stroke-width=".9"></circle>
+                    <circle cx="34" cy="41.5" r="16.4" fill="url(#hcLaundryGlass-${role})"></circle>
+                    <g clip-path="url(#hcLaundryGlassClip-${role})">
+                        ${drum}
+                        <path d="M21.5 36.4 a 12.4 12.4 0 0 1 10.6 -6.4" fill="none" stroke="#eefbfe" stroke-width="2.2" stroke-linecap="round" opacity=".3"></path>
+                    </g>
+                    <circle cx="34" cy="41.5" r="16.4" fill="none" stroke="rgba(4,13,18,.55)" stroke-width="1.3"></circle>
+                    <rect x="12.6" y="37.4" width="3.2" height="8.2" rx="1.6" fill="#93a6b0" stroke="rgba(10,22,28,.35)" stroke-width=".6"></rect>
+                </svg>
             </span>
             <span class="laundry-appliance__text">
                 <span class="laundry-appliance__name"></span>
@@ -4897,81 +4949,22 @@ class HouseCard extends HTMLElement {
               background: rgba(255, 255, 255, 0.1);
           }
           .laundry-appliance__machine {
-              position: relative;
               display: block;
               flex: 0 1 auto;
               width: auto;
               height: 44cqh;
               max-width: 74%;
-              aspect-ratio: 0.84;
-              border: 1px solid rgba(20, 33, 42, 0.3);
-              border-radius: 5px;
-              background: linear-gradient(145deg, #f8fafb 0%, #d7e0e5 100%);
-              box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
+              aspect-ratio: 68 / 72;
           }
-          .laundry-appliance__panel {
-              position: absolute;
-              top: 7%;
-              right: 10%;
-              left: 10%;
-              display: flex;
-              height: 15%;
-              align-items: center;
-              justify-content: space-between;
-          }
-          .laundry-appliance__display {
-              width: 44%;
-              height: 62%;
-              border-radius: 1px;
-              background: #29414d;
-              box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-          }
-          .laundry-appliance__dial {
+          .laundry-appliance__icon {
+              display: block;
+              width: 100%;
               height: 100%;
-              aspect-ratio: 1;
-              border: 1px solid #7c8b91;
-              border-radius: 50%;
-              background: #b7c2c7;
-          }
-          .laundry-appliance__door {
-              position: absolute;
-              top: 40%;
-              left: 50%;
-              display: grid;
-              width: 58%;
-              aspect-ratio: 1;
-              place-items: center;
-              transform: translateX(-50%);
-              border: 2px solid #edf2f4;
-              border-radius: 50%;
-              background: #344b57;
-              box-shadow: inset 0 0 0 1px rgba(23, 38, 47, 0.6);
+              filter: drop-shadow(0 1.5px 2.5px rgba(0, 0, 0, 0.4));
           }
           .laundry-appliance__drum {
-              position: relative;
-              width: 68%;
-              aspect-ratio: 1;
-              border: 1px solid rgba(220, 237, 244, 0.48);
-              border-radius: 50%;
-              background: radial-gradient(circle at 34% 30%, #84a1ad 0 13%, #314954 58%, #1d313b 100%);
-              box-shadow: inset 0 0 3px rgba(0, 0, 0, 0.55);
-          }
-          .laundry-appliance__drum::after {
-              position: absolute;
-              inset: 20%;
-              border: 1px solid rgba(231, 245, 249, 0.52);
-              border-radius: 50%;
-              content: "";
-          }
-          .laundry-appliance__airflow {
-              position: absolute;
-              inset: -44%;
-              border: 1px dashed rgba(255, 202, 132, 0.7);
-              border-right-color: transparent;
-              border-bottom-color: transparent;
-              border-radius: 50%;
-              opacity: 0;
-              pointer-events: none;
+              transform-box: view-box;
+              transform-origin: 34px 41.5px;
           }
           .laundry-appliance__text {
               display: flex;
@@ -5031,14 +5024,6 @@ class HouseCard extends HTMLElement {
           .laundry-appliance--dryer.is-running .laundry-appliance__drum {
               animation-duration: 2.8s;
           }
-          .laundry-appliance--washer.is-running .laundry-appliance__drum::after {
-              border-left-color: #b5eef0;
-              border-right-color: transparent;
-          }
-          .laundry-appliance--dryer.is-running .laundry-appliance__airflow {
-              opacity: 0.9;
-              animation: hcLaundryAirflow 3.2s linear infinite;
-          }
           .laundry-appliance.is-paused .laundry-appliance__bar-fill {
               background: #f3c96b;
           }
@@ -5056,9 +5041,6 @@ class HouseCard extends HTMLElement {
               animation: hcLaundryComplete 1.25s ease-out both;
           }
           @keyframes hcLaundryWashSpin {
-              to { transform: rotate(360deg); }
-          }
-          @keyframes hcLaundryAirflow {
               to { transform: rotate(360deg); }
           }
           @keyframes hcLaundryBarSweep {
@@ -5129,7 +5111,6 @@ class HouseCard extends HTMLElement {
               .laundry-appliance,
               .laundry-appliance__bar-fill,
               .laundry-appliance.is-running .laundry-appliance__drum,
-              .laundry-appliance--dryer.is-running .laundry-appliance__airflow,
               .laundry-appliance.is-completing .laundry-appliance__machine {
                   animation: none !important;
                   transition: none;

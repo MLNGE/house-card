@@ -43,7 +43,7 @@ This isn't just a sensor display — it's a **living visualization** that respon
 - 🖼️ **Seasonal Images** - Automatic day/night and seasonal background changes
 - 🎄 **Christmas Mode** - Special images from Dec 14 - Jan 14
 - 🔋 **Power Station Tile** - Live stats overlay with long-press context menu to toggle AC output and USB output switches
-- 🧺 **ConnectLife Washer & Dryer Tile** - Pick the washer and dryer from the ConnectLife devices dropdown; the card discovers their status, remaining time, cycle progress, and start button. Drum and airflow animations follow their states, and a compact progress bar is derived from remaining and total program time, showing an indeterminate sweep while running without time data. Tapping opens a details dialog with the selected program, phase, status, progress, remaining time, temperature, door, energy, and water where available; it links to the device page in Home Assistant.
+- 🧺 **ConnectLife Washer & Dryer Tile** - Pick the washer and dryer from the ConnectLife devices dropdown; the card discovers their status, remaining time, cycle progress, and start button. The washer water swirl and dryer heat arcs animate while their cycles run, and a compact progress bar is derived from remaining and total program time, showing an indeterminate sweep while running without time data. Tapping opens a details dialog with the selected program, phase, status, progress, remaining time, temperature, door, energy, and water where available; it links to the device page in Home Assistant.
 - ⏱️ **Quick Countdown Presets** - Set a switch countdown to 15, 30, or 45 minutes with one tap
 
 ## Required Integrations
@@ -373,6 +373,10 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.1.14
+- Redraw the washer and dryer as crisp inline SVG appliances with a control panel, porthole door, and feet
+- Give the washer a water line and wash swirl and the dryer amber heat arcs so the two machines read apart at a glance
 
 ### v2.1.13
 - Hide a laundry appliance as soon as its status becomes offline or unavailable, showing only the machines that are online
