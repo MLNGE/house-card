@@ -374,6 +374,16 @@ Examples:
 
 ## Changelog
 
+### v2.1.15
+- Make room badges, window lights, and navigation hotspots buttons that work with keyboard, switch access, and voice control
+- Give the long-press menus real menu semantics with arrow-key navigation, Escape to close, and focus returned to the badge
+- Scroll long entity menus normally on touch instead of toggling an item on touch-down
+- Keep badges, window lights, and menus working after editing the card configuration
+- Cut the per-state work that scanned every entity on each Home Assistant update, and stop rebuilding navigation links on each update
+- Escape entity-provided text in the power-station tile, and follow the active Home Assistant theme in dialogs and menus
+- Respect reduced motion for decoration animations, gaming-mode glow, and the power spark icon
+- Keep the editor slider focused while dragging, and stop the countdown presets from restyling other dashboard buttons
+
 ### v2.1.14
 - Redraw the washer and dryer as crisp inline SVG appliances with a control panel, porthole door, and feet
 - Give the washer a water line and wash swirl and the dryer amber heat arcs so the two machines read apart at a glance

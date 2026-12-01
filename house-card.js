@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.14
+ * @version 2.1.15
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -35,6 +35,16 @@ const CLOUD_STATES = new Set([
     'partlycloudy', 'cloudy', 'rainy', 'pouring', 'hail', 'lightning', 'lightning-rainy',
     'snowy', 'snowy-rainy', 'fog', 'windy', 'windy-variant', 'exceptional'
 ]);
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+}
+
+// Known new moon: January 29, 2025 12:36 UTC (verified astronomical data)
+const KNOWN_NEW_MOON_MS = Date.parse('2025-01-29T12:36:00Z');
+const SYNODIC_MONTH_DAYS = 29.530588853;
 function migrateEffectScales(config) {
     const migrated = { ...config };
     const frequency = Number(migrated.shooting_star_frequency);
@@ -79,6 +89,10 @@ const LAUNDRY_ENTITY_SUFFIXES = {
     total: 'selected_program_total_time',
     start: 'start'
 };
+
+const POWER_STATION_SUFFIXES_BY_LENGTH = POWER_STATION_SUFFIXES
+    .map((item) => item.suffix)
+    .sort((a, b) => b.length - a.length);
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // HOUSE CARD CLASS
@@ -161,7 +175,6 @@ class HouseCard extends HTMLElement {
       
       // Badge update throttling
       this._lastBadgeData = null;
-      this._lastBadgeUpdate = 0;
       
       // Badge long press tracking
       this._longPressTimer = null;
@@ -186,6 +199,14 @@ class HouseCard extends HTMLElement {
     this._aircraftLayer = null;
     this._aircraftTargets = new Map();
     this._selectedAircraftId = null;
+
+      // Cross-render state (reset in setConfig before _render)
+      this._deviceEntityCache = new Map();
+      this._deviceEntityCacheRef = null;
+      this._navLinksHash = null;
+      this._openMenu = null;
+      this._skyGradientLayer = null;
+      this._lastBadgeOpacity = null;
       
       // Visibility tracking
       this._isVisible = false;
@@ -357,11 +378,29 @@ class HouseCard extends HTMLElement {
             this._lastLaundryConfig = null;
             this._lastThermostatBadgeData = null;
             this._lastThermostatBadgePos = null;
+            this._badgesDelegated = false;
+            this._windowLightsDelegated = false;
+            this._navLinksDelegated = false;
+            this._powerStationHandlersAttached = false;
+            this._lastBadgeData = null;
+            this._lastWindowLightsData = null;
+            this._navLinksHash = null;
+            this._seasonalLayerSignature = '';
+            this._laundryContainer = null;
+            this._skyGradientLayer = null;
+            this._currentImageUrl = null;
+            this._deviceEntityCache.clear();
+            this._closeOpenMenu();
+            if (this._resizeObserver) {
+                this._resizeObserver.disconnect();
+                this._resizeObserver = null;
+            }
             this._render();
             if (this._hass) this._updateData();
         }
   
     set hass(hass) {
+      if (hass === this._hass) return;
       this._hass = hass;
       this._updateData();
     }
@@ -377,15 +416,12 @@ class HouseCard extends HTMLElement {
       // Listen for tab visibility changes
       document.addEventListener('visibilitychange', this._handleVisibilityChange);
       this._reduceMotion = this._prefersReducedMotion();
-      if (!this._motionQuery) {
-        this._motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-        if (this._motionQuery?.addEventListener) {
-          this._handleMotionChange = (event) => {
-            this._reduceMotion = event.matches;
-            this._ensureAnimation();
-          };
-          this._motionQuery.addEventListener('change', this._handleMotionChange);
-        }
+      if (this._motionQuery?.addEventListener && !this._handleMotionChange) {
+        this._handleMotionChange = (event) => {
+          this._reduceMotion = event.matches;
+          this._ensureAnimation();
+        };
+        this._motionQuery.addEventListener('change', this._handleMotionChange);
       }
       
       // IntersectionObserver to detect when card is visible in viewport
@@ -412,7 +448,10 @@ class HouseCard extends HTMLElement {
     }
   
     disconnectedCallback() {
-      if (this._resizeObserver) this._resizeObserver.disconnect();
+      if (this._resizeObserver) {
+        this._resizeObserver.disconnect();
+        this._resizeObserver = null;
+      }
       if (this._intersectionObserver) {
         this._intersectionObserver.disconnect();
         this._intersectionObserver = null;
@@ -420,6 +459,11 @@ class HouseCard extends HTMLElement {
       this._isVisible = false;
       this._updateDehumidifierFanVisibility();
       this._stopAnimation();
+      this._closeOpenMenu();
+      if (this._longPressTimer) {
+        clearTimeout(this._longPressTimer);
+        this._longPressTimer = null;
+      }
       document.removeEventListener('visibilitychange', this._handleVisibilityChange);
       if (this._motionQuery?.removeEventListener && this._handleMotionChange) {
         this._motionQuery.removeEventListener('change', this._handleMotionChange);
@@ -543,18 +587,19 @@ class HouseCard extends HTMLElement {
 
       [['washer_device_id', this._config.washer_device_id], ['dryer_device_id', this._config.dryer_device_id]].forEach(([key, deviceId]) => {
         if (!deviceId || typeof deviceId !== 'string') return;
-        if (this._resolveLaundryEntities(deviceId).status) return;
         const warnKey = `laundry:${key}:${deviceId}`;
         if (this._warnedEntities.has(warnKey)) return;
+        if (this._resolveLaundryEntities(deviceId).status) return;
         this._warnedEntities.add(warnKey);
         console.warn(`house-card: ${key} "${deviceId}" has no ConnectLife machine status entity.`);
       });
     }
 
     _updateData() {
-      if (!this._hass || !this.shadowRoot.querySelector('.card')) return;
+      const card = this.shadowRoot.querySelector('.card');
+      if (!this._hass || !card) return;
 
-      this.shadowRoot.querySelector('.card').classList.toggle('no-backdrop-blur', this._config.badge_blur === false);
+      card.classList.toggle('no-backdrop-blur', this._config.badge_blur === false);
       this._warnMissingEntities();
 
       const imageKey = [
@@ -576,17 +621,19 @@ class HouseCard extends HTMLElement {
       const newImageCandidates = this._imageCandidates || this._calculateImage();
       const newImage = newImageCandidates[0];
 
+      const badgeOpacity = Math.max(0.35, Number(this._config.badge_opacity ?? 0.75));
       if (this._currentImageUrl !== newImage || 
           this._lastXOffset !== this._config.image_x_offset ||
           this._lastYOffset !== this._config.image_y_offset ||
           this._lastScale !== this._config.scale ||
-          this._lastBackgroundZoom !== this._config.background_zoom) {
+          this._lastBackgroundZoom !== this._config.background_zoom ||
+          this._lastBadgeOpacity !== badgeOpacity) {
 
           this._currentImageUrl = newImage;
           this._lastXOffset = this._config.image_x_offset;
           this._lastYOffset = this._config.image_y_offset;
           this._lastScale = this._config.scale;
-          this._lastBackgroundZoom = this._config.background_zoom;
+          this._lastBadgeOpacity = badgeOpacity;
 
           const bgEl = this.shadowRoot.querySelector('.bg-image');
           if (bgEl) {
@@ -621,7 +668,6 @@ class HouseCard extends HTMLElement {
           if (card) {
              const scale = this._config.scale || 1.0;
              card.style.setProperty('--badge-scale', scale);
-             const badgeOpacity = this._config.badge_opacity ?? 0.75;
              card.style.setProperty('--badge-opacity', badgeOpacity);
           }
       }
@@ -914,7 +960,11 @@ class HouseCard extends HTMLElement {
           this._aircraftLayer.appendChild(target);
         }
 
-        target.style.transform = `translate(-50%, -50%) translate3d(${plane.x}px, ${plane.y}px, 0)`;
+        const transform = `translate(-50%, -50%) translate3d(${plane.x}px, ${plane.y}px, 0)`;
+        if (target._posKey !== transform) {
+          target._posKey = transform;
+          target.style.transform = transform;
+        }
         const nearLeft = plane.x < 98;
         const nearRight = plane.x > width - 98;
         const alignLeft = nearLeft && (!nearRight || plane.x < width / 2);
@@ -927,7 +977,7 @@ class HouseCard extends HTMLElement {
           'aircraft-target--right',
           alignRight
         );
-        const button = target.querySelector('.aircraft-target__button');
+        const button = target._button || (target._button = target.querySelector('.aircraft-target__button'));
         const altitude = flight.altitude === null
           ? 'Not available'
           : `${Math.round(flight.altitude).toLocaleString()} ft`;
@@ -953,9 +1003,14 @@ class HouseCard extends HTMLElement {
         }
 
         const selected = this._selectedAircraftId === flight.id;
-        button.setAttribute('aria-expanded', String(selected));
+        const expanded = String(selected);
+        if (button.getAttribute('aria-expanded') !== expanded) button.setAttribute('aria-expanded', expanded);
         target.classList.toggle('aircraft-target--selected', selected);
-        button.style.setProperty('--aircraft-rotation', plane.direction === 'east' ? '90deg' : '-90deg');
+        const rotation = plane.direction === 'east' ? '90deg' : '-90deg';
+        if (button._rotation !== rotation) {
+          button._rotation = rotation;
+          button.style.setProperty('--aircraft-rotation', rotation);
+        }
         if (selected) this._updateAircraftDialog(flight, plane.direction);
       });
 
@@ -1037,29 +1092,14 @@ class HouseCard extends HTMLElement {
     _updateBadges(rooms) {
       const container = this.shadowRoot.querySelector('.badges-layer');
       if (!container) return;
-      
-      // Throttle: Create a hash of current badge data to detect changes
+
+      // Throttle: rebuild only when badge data actually changed
       const badgeDataHash = rooms.map(r => 
         `${r.entity}:${r.value}:${r.humidity}:${r.co2}:${r.x}:${r.y}:${r.dehumidifier_entity}:${r.dehumidifier_state}`
       ).join('|');
-      
-      // Skip update if data hasn't changed (throttle DOM updates)
-      const now = Date.now();
-      if (this._lastBadgeData === badgeDataHash && 
-          this._badgesDelegated && 
-          (now - this._lastBadgeUpdate) < 1000) {
-        return;
-      }
-      
-      // Only do full DOM rebuild if data actually changed
-      if (this._lastBadgeData === badgeDataHash && this._badgesDelegated) {
-        return;
-      }
-      
+      if (this._lastBadgeData === badgeDataHash && this._badgesDelegated) return;
       this._lastBadgeData = badgeDataHash;
-      this._lastBadgeUpdate = now;
-      
-      // 1. Generate HTML
+
       container.innerHTML = rooms.map((room, index) => {
         if (!room.valid) return '';
         const top = room.y ?? 50; 
@@ -1070,12 +1110,15 @@ class HouseCard extends HTMLElement {
         const displayVal = room.value.toFixed(decimals);
         
         let finalValueString = `${displayVal}${unit}`;
+        let labelValue = `${displayVal}${unit}`;
         if (room.humidity !== null) {
             finalValueString += ` <span style="opacity:0.7; font-size: 0.9em;">|</span> ${room.humidity}%`;
+            labelValue += `, humidity ${room.humidity}%`;
         }
         if (room.co2 !== null) {
             const co2Color = this._getCo2Color(room.co2);
             finalValueString += ` <span style="opacity:0.7; font-size: 0.9em;">|</span> <span style="color: ${co2Color}">${room.co2}<span style="font-size:0.7em">ppm</span></span>`;
+            labelValue += `, CO2 ${room.co2} ppm`;
         }
 
         let visualHtml = '';
@@ -1084,7 +1127,7 @@ class HouseCard extends HTMLElement {
         if (unit === 'W') {
             colorClass = 'is-power';
             visualHtml = `
-                <svg class="spark-icon" viewBox="0 0 24 24" fill="#FFD700">
+                <svg class="spark-icon" viewBox="0 0 24 24" fill="#FFD700" aria-hidden="true">
                     <path d="M11 21l-1-7H4l9-12 1 7h6l-9 12z" />
                 </svg>`;
         } else {
@@ -1101,110 +1144,116 @@ class HouseCard extends HTMLElement {
         const dehumidifierIndicator = room.dehumidifier_entity && dehumidifierStatus === 'on'
             ? `<span class="dehumidifier-indicator dehumidifier-indicator--${dehumidifierStatus}" role="img" aria-label="Dehumidifier ${dehumidifierStatus}" title="Dehumidifier ${dehumidifierStatus}"><svg class="dehumidifier-fan" viewBox="0 0 24 24" aria-hidden="true"><g class="dehumidifier-fan__rotor"><ellipse cx="12" cy="6.4" rx="2.4" ry="4.3"/><ellipse cx="12" cy="6.4" rx="2.4" ry="4.3" transform="rotate(120 12 12)"/><ellipse cx="12" cy="6.4" rx="2.4" ry="4.3" transform="rotate(240 12 12)"/><circle cx="12" cy="12" r="2"/></g></svg></span>`
             : '';
+        const ariaLabel = `${room.name}, ${labelValue}. Open details.`;
         return `
-          <div class="badge ${colorClass} ${flipClass}" data-index="${index}" data-entity="${room.entity}" style="top: ${top}%; left: ${left}%;">
+          <button type="button" class="badge ${colorClass} ${flipClass}" data-index="${index}" data-entity="${escapeHtml(room.entity)}" aria-label="${escapeHtml(ariaLabel)}" style="top: ${top}%; left: ${left}%;">
             ${visualHtml}
             ${dehumidifierIndicator}
-            <div class="badge-content">
-              <span class="badge-name">${room.name}</span>
+            <span class="badge-content">
+              <span class="badge-name">${escapeHtml(room.name)}</span>
               <span class="badge-val">${finalValueString}</span>
-            </div>
-          </div>`;
+            </span>
+          </button>`;
       }).join('');
 
-      // 2. Set up event delegation (only once)
+      // Event delegation (once per container; reset in setConfig)
       if (!this._badgesDelegated) {
-          let pressStartTime = 0;
-          let pressedBadge = null;
+          let pressedIndex = null;
           let longPressActive = false;
+          let longPressEndedAt = 0;
           let startX = 0;
           let startY = 0;
           const MOVE_THRESHOLD = 10; // pixels - allow small movement before canceling
-          
-          // Mouse/touch down - start tracking
+          const liveBadge = (index) => container.querySelector(`.badge[data-index="${index}"]`);
+
           const handleStart = (e, isTouch) => {
               const touch = isTouch ? e.touches[0] : e;
               const badge = e.target.closest('.badge');
-              if (!badge) return;
-              
-              pressedBadge = badge;
-              pressStartTime = Date.now();
+              if (!badge || !touch) return;
+
+              pressedIndex = badge.getAttribute('data-index');
               longPressActive = false;
               startX = touch.clientX;
               startY = touch.clientY;
-              
-              if (this._longPressTimer) clearTimeout(this._longPressTimer);
-              
+
+              clearTimeout(this._longPressTimer);
               this._longPressTimer = setTimeout(() => {
+                  this._longPressTimer = null;
+                  if (pressedIndex === null) return;
+                  // Re-query: a value update may have rebuilt the badge mid-press
+                  const live = liveBadge(pressedIndex);
+                  const room = this._config.rooms[Number(pressedIndex)];
+                  if (!live || !live.isConnected || !room) return;
                   longPressActive = true;
-                  const index = parseInt(badge.getAttribute('data-index'));
-                  const room = this._config.rooms[index];
-                  if (room) {
-                      this._showEntityMenu(badge, room, touch);
-                  }
+                  this._showEntityMenu(live, room, { clientX: startX, clientY: startY });
               }, 500);
           };
-          
-          // Mouse/touch move - cancel only if moved significantly
+
           const handleMove = (e, isTouch) => {
               if (!this._longPressTimer) return;
-              
               const touch = isTouch ? e.touches[0] : e;
-              const deltaX = Math.abs(touch.clientX - startX);
-              const deltaY = Math.abs(touch.clientY - startY);
-              
-              // Only cancel if moved more than threshold
-              if (deltaX > MOVE_THRESHOLD || deltaY > MOVE_THRESHOLD) {
+              if (!touch) return;
+              if (Math.abs(touch.clientX - startX) > MOVE_THRESHOLD || Math.abs(touch.clientY - startY) > MOVE_THRESHOLD) {
                   clearTimeout(this._longPressTimer);
                   this._longPressTimer = null;
               }
           };
-          
-          // Mouse/touch up - determine action
-          const handleEnd = (e, isTouch) => {
+
+          const handleCancel = () => {
               if (this._longPressTimer) {
                   clearTimeout(this._longPressTimer);
                   this._longPressTimer = null;
               }
-              
-              // If long press menu is showing, ignore this release
-              if (longPressActive) {
-                  pressedBadge = null;
-                  pressStartTime = 0;
-                  longPressActive = false;
-                  return;
-              }
-              
-              const badge = e.target.closest('.badge');
-              if (!badge || badge !== pressedBadge) {
-                  pressedBadge = null;
-                  return;
-              }
-              
-              // Normal click - open primary entity
-              const index = parseInt(badge.getAttribute('data-index'));
-              const room = this._config.rooms[index];
-              
-              if (room && room.tap_action) {
-                  this._handleTapAction(room.tap_action, room);
-              } else if (room) {
-                  this._fireMoreInfo(room.entity);
-              }
-              
-              pressedBadge = null;
-              pressStartTime = 0;
+              pressedIndex = null;
+              longPressActive = false;
           };
-          
-          // Mouse events
+
+          const handleEnd = (e) => {
+              if (this._longPressTimer) {
+                  clearTimeout(this._longPressTimer);
+                  this._longPressTimer = null;
+              }
+              if (longPressActive) {
+                  longPressActive = false;
+                  longPressEndedAt = Date.now();
+                  pressedIndex = null;
+                  return;
+              }
+              const badge = e.target.closest('.badge');
+              const index = badge ? badge.getAttribute('data-index') : null;
+              if (index === null || index !== pressedIndex) {
+                  pressedIndex = null;
+                  return;
+              }
+              pressedIndex = null;
+              // Activation happens in the click handler (mouse, touch, and keyboard)
+          };
+
           container.addEventListener('mousedown', (e) => handleStart(e, false));
           container.addEventListener('mousemove', (e) => handleMove(e, false));
-          container.addEventListener('mouseup', (e) => handleEnd(e, false));
-          
-          // Touch events
+          container.addEventListener('mouseup', handleEnd);
           container.addEventListener('touchstart', (e) => handleStart(e, true), { passive: true });
           container.addEventListener('touchmove', (e) => handleMove(e, true), { passive: true });
-          container.addEventListener('touchend', (e) => handleEnd(e, true), { passive: true });
-          
+          container.addEventListener('touchend', handleEnd, { passive: true });
+          container.addEventListener('touchcancel', handleCancel, { passive: true });
+          container.addEventListener('contextmenu', (e) => {
+              if (e.target.closest('.badge')) e.preventDefault();
+          });
+          container.addEventListener('click', (e) => {
+              const badge = e.target.closest('.badge');
+              if (!badge) return;
+              // Swallow the click that follows a long-press release (time-boxed so
+              // a release outside the badge never eats the next real tap)
+              if (Date.now() - longPressEndedAt < 350) return;
+              const room = this._config.rooms[Number(badge.getAttribute('data-index'))];
+              if (!room) return;
+              if (room.tap_action) {
+                  this._handleTapAction(room.tap_action, room);
+              } else {
+                  this._fireMoreInfo(room.entity);
+              }
+          });
+
           this._badgesDelegated = true;
       }
     }
@@ -1215,7 +1264,7 @@ class HouseCard extends HTMLElement {
 
         const entityId = this._config.thermostat_entity;
         if (!entityId) {
-            container.replaceChildren();
+            if (container.childElementCount) container.replaceChildren();
             this._lastThermostatBadgeData = null;
             this._lastThermostatBadgePos = null;
             return;
@@ -1330,10 +1379,10 @@ class HouseCard extends HTMLElement {
         s.textContent = `
             .entity-menu {
                 position: fixed; z-index: 99999;
-                background: rgba(30,30,30,0.98);
-                border: 1px solid rgba(255,255,255,0.15);
+                background: var(--ha-card-background, var(--card-background-color, rgba(30,30,30,0.98)));
+                border: 1px solid var(--divider-color, rgba(255,255,255,0.15));
                 border-radius: 8px; padding: 4px;
-                box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+                box-shadow: var(--ha-card-box-shadow, 0 4px 12px rgba(0,0,0,0.5));
                 backdrop-filter: blur(10px);
                 min-width: 150px;
                 max-height: calc(100vh - 16px); overflow-y: auto; box-sizing: border-box;
@@ -1347,26 +1396,29 @@ class HouseCard extends HTMLElement {
             }
             .entity-menu-item {
                 display: flex; align-items: center; gap: 8px;
-                padding: 10px 12px; cursor: pointer; border-radius: 4px;
-                transition: background 0.2s; color: #fff; font-size: 0.9rem;
+                width: 100%; box-sizing: border-box;
+                padding: 10px 12px; cursor: pointer; border: 0; border-radius: 4px;
+                background: transparent; text-align: left; font-family: inherit;
+                transition: background 0.2s; color: var(--primary-text-color, #fff); font-size: 0.9rem;
                 pointer-events: auto; user-select: none;
                 -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
             }
-            .entity-menu-item:hover { background: rgba(255,255,255,0.1); }
-            .entity-menu-separator { height: 1px; background: rgba(255,255,255,0.12); margin: 4px 8px; }
+            .entity-menu-item:hover { background: var(--secondary-background-color, rgba(255,255,255,0.1)); }
+            .entity-menu-item:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; }
+            .entity-menu-separator { height: 1px; background: var(--divider-color, rgba(255,255,255,0.12)); margin: 4px 8px; }
             .entity-menu-item--reload ha-icon { color: #EF9A9A; }
             .entity-menu-item--switch { justify-content: space-between; }
             .entity-menu-item--switch .switch-left { display: flex; align-items: center; gap: 8px; }
             .entity-menu-item--switch .switch-badge { font-size: 0.75rem; font-weight: 600; padding: 2px 7px; border-radius: 10px; }
             .entity-menu-item--switch .switch-badge--on { background: rgba(76,175,80,0.25); color: #81C784; }
-            .entity-menu-item--switch .switch-badge--off { background: rgba(255,255,255,0.08); color: #888; }
-            .entity-menu-item--switch .switch-badge--unavailable { background: rgba(255,255,255,0.08); color: #888; }
+            .entity-menu-item--switch .switch-badge--off { background: rgba(127,127,127,0.15); color: var(--secondary-text-color, #888); }
+            .entity-menu-item--switch .switch-badge--unavailable { background: rgba(127,127,127,0.15); color: var(--secondary-text-color, #888); }
             .entity-menu-item--switch[aria-disabled="true"] { cursor: default; opacity: 0.65; }
             .entity-menu-item ha-icon { --mdc-icon-size: 20px; color: #64B5F6; }
             .dehumidifier-stats-card {
                 display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 10px 12px;
                 border: 1px solid rgba(255,255,255,0.14); border-radius: 6px;
-                background: rgba(255,255,255,0.04); color: #fff; cursor: pointer;
+                background: rgba(127,127,127,0.08); color: var(--primary-text-color, #fff); cursor: pointer;
                 font: inherit; text-align: left; -webkit-tap-highlight-color: transparent;
             }
             .dehumidifier-stats-card:hover { background: rgba(255,255,255,0.1); }
@@ -1375,15 +1427,39 @@ class HouseCard extends HTMLElement {
             .dehumidifier-stats-card__header ha-icon { --mdc-icon-size: 18px; color: #90CAF9; }
             .dehumidifier-stats-card__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 10px; }
             .dehumidifier-stats-card__stat { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
-            .dehumidifier-stats-card__label { color: rgba(255,255,255,0.68); font-size: 0.72rem; }
+            .dehumidifier-stats-card__label { color: var(--secondary-text-color, rgba(255,255,255,0.68)); font-size: 0.72rem; }
             .dehumidifier-stats-card__value { font-size: 0.84rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+            @media (prefers-reduced-motion: reduce) {
+                .entity-menu { animation: none; }
+                .entity-menu-item { transition: none; }
+            }
         `;
         document.head.appendChild(s);
     }
 
+    _closeOpenMenu() {
+        if (this._openMenu) {
+            this._openMenu.close();
+            this._openMenu = null;
+        }
+    }
+
+    _registerOpenMenu(menu, cleanup, trigger) {
+        this._closeOpenMenu();
+        const record = { menu, close: null };
+        record.close = (returnFocus = false) => {
+            if (this._openMenu !== record) return;
+            this._openMenu = null;
+            cleanup();
+            menu.remove();
+            if (returnFocus && trigger && trigger.isConnected) trigger.focus();
+        };
+        this._openMenu = record;
+        return record;
+    }
+
     _showEntityMenu(badge, room, event) {
-        const existingMenu = document.querySelector('.entity-menu');
-        if (existingMenu) existingMenu.remove();
+        this._closeOpenMenu();
         this._ensureMenuStyles();
         
         // Collect available entities with their current values
@@ -1476,19 +1552,21 @@ class HouseCard extends HTMLElement {
         // Create menu
         const menu = document.createElement('div');
         menu.className = 'entity-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', `${room.name} details`);
         const entityRows = entities.map(ent => `
-            <div class="entity-menu-item" data-entity="${ent.id}">
-                <ha-icon icon="${ent.icon}"></ha-icon>
-                <span>${ent.label}</span>
-            </div>
+            <button type="button" class="entity-menu-item" role="menuitem" data-entity="${escapeHtml(ent.id)}">
+                <ha-icon icon="${escapeHtml(ent.icon)}" aria-hidden="true"></ha-icon>
+                <span>${escapeHtml(ent.label)}</span>
+            </button>
         `).join('');
         const dehumidifierRow = dehumidifierEntity
-            ? `<div class="entity-menu-item entity-menu-item--switch" data-action="toggle-dehumidifier" data-entity="${dehumidifierEntity}"${dehumidifierAvailable ? '' : ' aria-disabled="true"'}>
-                <span class="switch-left"><ha-icon icon="mdi:air-humidifier"></ha-icon><span>Dehumidifier</span></span>
-                <span class="switch-badge switch-badge--${dehumidifierAvailable ? dehumidifierState.state : 'unavailable'}">${dehumidifierStatus}</span>
-               </div>`
+            ? `<button type="button" class="entity-menu-item entity-menu-item--switch" role="menuitem" data-action="toggle-dehumidifier" data-entity="${escapeHtml(dehumidifierEntity)}"${dehumidifierAvailable ? '' : ' aria-disabled="true"'}>
+                <span class="switch-left"><ha-icon icon="mdi:air-humidifier" aria-hidden="true"></ha-icon><span>Dehumidifier</span></span>
+                <span class="switch-badge switch-badge--${dehumidifierAvailable ? escapeHtml(dehumidifierState.state) : 'unavailable'}">${escapeHtml(dehumidifierStatus)}</span>
+               </button>`
             : '';
-        menu.innerHTML = entityRows + (entityRows && dehumidifierRow ? '<div class="entity-menu-separator"></div>' : '') + dehumidifierRow;
+        menu.innerHTML = entityRows + (entityRows && dehumidifierRow ? '<div class="entity-menu-separator" role="separator"></div>' : '') + dehumidifierRow;
 
         if (dehumidifierStats.length > 0) {
             menu.classList.add('entity-menu--dehumidifier');
@@ -1533,85 +1611,85 @@ class HouseCard extends HTMLElement {
                 } else {
                     this._fireMoreInfo(dehumidifierEntity);
                 }
-                menu.remove();
-                cleanup();
+                this._openMenu?.close(true);
             });
             menu.appendChild(statsCard);
         }
         
         const rect = badge.getBoundingClientRect();
         document.body.appendChild(menu);
+        // Batch dimension reads before style writes (one forced layout, not two)
         const menuH = menu.offsetHeight;
+        const menuW = menu.offsetWidth;
         const spaceBelow = window.innerHeight - rect.bottom;
         const top = spaceBelow >= menuH ? rect.bottom : Math.max(8, rect.top - menuH);
-        menu.style.top  = `${top}px`;
-        menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
-        
-        // Handle menu item selection
+        menu.style.top = `${top}px`;
+        menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8))}px`;
+
         const selectMenuItem = (item) => {
             const entityId = item.getAttribute('data-entity');
-            if (entityId) {
-                if (item.dataset.action === 'toggle-dehumidifier') {
-                    const domain = entityId.split('.')[0];
-                    const state = this._hass.states[entityId];
-                    if ((domain !== 'switch' && domain !== 'humidifier') || !state || state.state === 'unknown' || state.state === 'unavailable') return;
-                    this._hass.callService(domain, 'toggle', {}, { entity_id: entityId });
-                    menu.remove();
-                    cleanup();
-                    return;
-                }
+            if (!entityId) return;
+            if (item.dataset.action === 'toggle-dehumidifier') {
+                const domain = entityId.split('.')[0];
+                const state = this._hass.states[entityId];
+                if ((domain !== 'switch' && domain !== 'humidifier') || !state || state.state === 'unknown' || state.state === 'unavailable') return;
+                this._hass.callService(domain, 'toggle', {}, { entity_id: entityId });
+            } else {
                 this._fireMoreInfo(entityId);
-                menu.remove();
-                cleanup();
             }
+            this._openMenu?.close(true);
         };
-        
-        // Handle menu clicks (unified for mouse and touch)
+
+        // Activate on click: mouse, touch, and keyboard without blocking menu scroll
         const handleMenuClick = (e) => {
             const item = e.target.closest('.entity-menu-item');
-            if (!item) return;
+            if (!item || item.getAttribute('aria-disabled') === 'true') return;
             e.stopPropagation();
+            selectMenuItem(item);
+        };
+
+        const handleMenuKeydown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                this._openMenu?.close(true);
+                return;
+            }
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+            const items = [...menu.querySelectorAll('.entity-menu-item')];
+            if (!items.length) return;
             e.preventDefault();
-            // Small delay to ensure proper event handling on mobile
-            setTimeout(() => selectMenuItem(item), 50);
+            const current = items.indexOf(document.activeElement);
+            let next;
+            if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = items.length - 1;
+            else if (e.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % items.length;
+            else next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+            items[next].focus();
         };
-        
-        // Close menu on outside click
+
         const closeMenu = (e) => {
-            // Only close if click is outside the menu
-            const clickedMenu = e.target.closest('.entity-menu');
-            if (!clickedMenu) {
-                menu.remove();
-                cleanup();
-            }
+            if (e.target instanceof Element && e.target.closest('.entity-menu')) return;
+            this._openMenu?.close(false);
         };
-        
-        // Cleanup listeners
+
+        let outsideTimer = null;
         const cleanup = () => {
-            document.removeEventListener('mousedown', closeMenu);
-            document.removeEventListener('touchstart', closeMenu);
-            menu.removeEventListener('mousedown', handleMenuClick);
-            menu.removeEventListener('touchstart', handleMenuClick);
+            clearTimeout(outsideTimer);
+            document.removeEventListener('pointerdown', closeMenu);
+            menu.removeEventListener('click', handleMenuClick);
+            menu.removeEventListener('keydown', handleMenuKeydown);
         };
-        
-        // Attach menu handlers - use both mouse and touch
-        menu.addEventListener('mousedown', handleMenuClick);
-        menu.addEventListener('touchstart', handleMenuClick, { passive: false });
-        
-        // Delay adding outside click handlers to prevent immediate triggering
-        setTimeout(() => {
-            document.addEventListener('mousedown', closeMenu);
-            document.addEventListener('touchstart', closeMenu, { passive: true });
+
+        menu.addEventListener('click', handleMenuClick);
+        menu.addEventListener('keydown', handleMenuKeydown);
+        this._registerOpenMenu(menu, cleanup, badge);
+        // Delay outside-close so the opening press doesn't immediately dismiss
+        outsideTimer = setTimeout(() => {
+            outsideTimer = null;
+            document.addEventListener('pointerdown', closeMenu);
         }, 150);
-        
-        // Also remove menu reference when element is removed
-        const observer = new MutationObserver((mutations) => {
-            if (!menu.isConnected) {
-                cleanup();
-                observer.disconnect();
-            }
-        });
-        observer.observe(document.body, { childList: true });
+        menu.querySelector('.entity-menu-item')?.focus();
     }
     
     _handleTapAction(action, room) {
@@ -1726,19 +1804,14 @@ class HouseCard extends HTMLElement {
         const glowSize = this._config.window_glow_size ?? 1.0;
         const defaultGlowColor = this._config.window_glow_color || '#FFA64D';
         
-        // Throttle: Create a hash of current window states to detect changes
+        // Throttle: rebuild only when window states actually changed
         const windowDataHash = windowLights.map(win => {
             const entity = this._hass.states[win.entity];
             return `${win.entity}:${entity?.state}:${entity?.attributes?.brightness}`;
         }).join('|');
-        
-        // Skip update if data hasn't changed
-        if (this._lastWindowLightsData === windowDataHash && this._windowLightsDelegated) {
-            return;
-        }
+        if (this._lastWindowLightsData === windowDataHash && this._windowLightsDelegated) return;
         this._lastWindowLightsData = windowDataHash;
         
-        // Build HTML for window lights
         container.innerHTML = windowLights.map((win, index) => {
             const entity = this._hass.states[win.entity];
             const isOn = entity?.state === 'on';
@@ -1776,102 +1849,115 @@ class HouseCard extends HTMLElement {
             // Apply extra blur for off windows
             const offStyle = !isOn ? 'filter: blur(6px);' : '';
             
+            const friendlyName = entity?.attributes?.friendly_name || win.entity;
+            const ariaLabel = `${friendlyName}, ${isOn ? 'on' : 'off'}. Toggle.`;
             return `
-              <div class="window-light ${isOn ? 'is-on' : 'is-off'}" 
-                   data-entity="${win.entity}"
+              <button type="button" class="window-light ${isOn ? 'is-on' : 'is-off'}" 
+                   data-entity="${escapeHtml(win.entity)}"
                    data-index="${index}"
+                   aria-pressed="${isOn}"
+                   aria-label="${escapeHtml(ariaLabel)}"
                    style="top: ${y}%; left: ${x}%; width: ${width}%; height: ${height}%; ${transformStyle} ${colorStyle} ${offStyle} ${debugStyle}">
-              </div>`;
+              </button>`;
         }).join('');
         
-        // Set up event delegation (only once)
+        // Event delegation (once per container; reset in setConfig)
         if (!this._windowLightsDelegated) {
-            let pressStartTime = 0;
-            let pressedWindow = null;
+            let pressedIndex = null;
             let longPressActive = false;
+            let longPressEndedAt = 0;
             let startX = 0;
             let startY = 0;
             const MOVE_THRESHOLD = 10;
             let windowLongPressTimer = null;
+            const liveWindow = (index) => container.querySelector(`.window-light[data-index="${index}"]`);
             
-            // Mouse/touch down
             const handleStart = (e, isTouch) => {
                 const touch = isTouch ? e.touches[0] : e;
                 const windowEl = e.target.closest('.window-light');
-                if (!windowEl) return;
+                if (!windowEl || !touch) return;
                 
-                pressedWindow = windowEl;
-                pressStartTime = Date.now();
+                pressedIndex = windowEl.getAttribute('data-index');
                 longPressActive = false;
                 startX = touch.clientX;
                 startY = touch.clientY;
                 
-                if (windowLongPressTimer) clearTimeout(windowLongPressTimer);
-                
+                clearTimeout(windowLongPressTimer);
                 windowLongPressTimer = setTimeout(() => {
+                    windowLongPressTimer = null;
+                    if (pressedIndex === null) return;
+                    // Re-query: a state update may have rebuilt the window mid-press
+                    const live = liveWindow(pressedIndex);
+                    if (!live || !live.isConnected) return;
+                    const entityId = live.getAttribute('data-entity');
+                    if (!entityId) return;
                     longPressActive = true;
-                    const entityId = windowEl.getAttribute('data-entity');
-                    if (entityId) {
-                        this._showLightControlPopup(entityId);
-                    }
+                    this._showLightControlPopup(entityId);
                 }, 500);
             };
             
-            // Mouse/touch move
             const handleMove = (e, isTouch) => {
                 if (!windowLongPressTimer) return;
-                
                 const touch = isTouch ? e.touches[0] : e;
-                const deltaX = Math.abs(touch.clientX - startX);
-                const deltaY = Math.abs(touch.clientY - startY);
-                
-                if (deltaX > MOVE_THRESHOLD || deltaY > MOVE_THRESHOLD) {
+                if (!touch) return;
+                if (Math.abs(touch.clientX - startX) > MOVE_THRESHOLD || Math.abs(touch.clientY - startY) > MOVE_THRESHOLD) {
                     clearTimeout(windowLongPressTimer);
                     windowLongPressTimer = null;
                 }
             };
             
-            // Mouse/touch up
-            const handleEnd = (e, isTouch) => {
+            const handleCancel = () => {
                 if (windowLongPressTimer) {
                     clearTimeout(windowLongPressTimer);
                     windowLongPressTimer = null;
                 }
-                
-                if (longPressActive) {
-                    pressedWindow = null;
-                    pressStartTime = 0;
-                    longPressActive = false;
-                    return;
-                }
-                
-                const windowEl = e.target.closest('.window-light');
-                if (!windowEl || windowEl !== pressedWindow) {
-                    pressedWindow = null;
-                    return;
-                }
-                
-                e.stopPropagation();
-                const entityId = windowEl.getAttribute('data-entity');
-                if (entityId) {
-                    // Toggle the light or switch
-                    const domain = entityId.split('.')[0];
-                    this._hass.callService(domain, 'toggle', { entity_id: entityId });
-                }
-                
-                pressedWindow = null;
-                pressStartTime = 0;
+                pressedIndex = null;
+                longPressActive = false;
             };
             
-            // Mouse events
+            const handleEnd = (e) => {
+                if (windowLongPressTimer) {
+                    clearTimeout(windowLongPressTimer);
+                    windowLongPressTimer = null;
+                }
+                if (longPressActive) {
+                    longPressActive = false;
+                    longPressEndedAt = Date.now();
+                    pressedIndex = null;
+                    return;
+                }
+                const windowEl = e.target.closest('.window-light');
+                const index = windowEl ? windowEl.getAttribute('data-index') : null;
+                if (index === null || index !== pressedIndex) {
+                    pressedIndex = null;
+                    return;
+                }
+                pressedIndex = null;
+                // Toggle happens in the click handler (mouse, touch, and keyboard)
+            };
+            
             container.addEventListener('mousedown', (e) => handleStart(e, false));
             container.addEventListener('mousemove', (e) => handleMove(e, false));
-            container.addEventListener('mouseup', (e) => handleEnd(e, false));
-            
-            // Touch events
+            container.addEventListener('mouseup', handleEnd);
             container.addEventListener('touchstart', (e) => handleStart(e, true), { passive: true });
             container.addEventListener('touchmove', (e) => handleMove(e, true), { passive: true });
-            container.addEventListener('touchend', (e) => handleEnd(e, true), { passive: true });
+            container.addEventListener('touchend', handleEnd, { passive: true });
+            container.addEventListener('touchcancel', handleCancel, { passive: true });
+            container.addEventListener('contextmenu', (e) => {
+                if (e.target.closest('.window-light')) e.preventDefault();
+            });
+            container.addEventListener('click', (e) => {
+                const windowEl = e.target.closest('.window-light');
+                if (!windowEl) return;
+                // Swallow the click that follows a long-press release (time-boxed so
+                // a release outside the window never eats the next real tap)
+                if (Date.now() - longPressEndedAt < 350) return;
+                const entityId = windowEl.getAttribute('data-entity');
+                if (!entityId) return;
+                e.stopPropagation();
+                const domain = entityId.split('.')[0];
+                this._hass.callService(domain, 'toggle', { entity_id: entityId });
+            });
             
             this._windowLightsDelegated = true;
         }
@@ -1974,6 +2060,11 @@ class HouseCard extends HTMLElement {
         const navLinks = this._config.nav_links;
         const debugMode = this._config.nav_links_debug || false;
         
+        // Nav links are config-only: rebuild on config change, never on state updates
+        const navHash = JSON.stringify([navLinks, debugMode]);
+        if (this._navLinksHash === navHash && this._navLinksDelegated) return;
+        this._navLinksHash = navHash;
+        
         container.innerHTML = navLinks.map((link, index) => {
             const x = link.x ?? 50;
             const y = link.y ?? 50;
@@ -1988,22 +2079,24 @@ class HouseCard extends HTMLElement {
             // Icon HTML (uses HA icon if provided)
             let iconHtml = '';
             if (icon) {
-                iconHtml = `<ha-icon icon="${icon}" style="--mdc-icon-size: 24px; color: white; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));"></ha-icon>`;
+                iconHtml = `<ha-icon icon="${escapeHtml(icon)}" aria-hidden="true" style="--mdc-icon-size: 24px; color: white; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));"></ha-icon>`;
             }
             if (label) {
-                iconHtml += `<span class="nav-label">${label}</span>`;
+                iconHtml += `<span class="nav-label">${escapeHtml(label)}</span>`;
             }
             
+            const ariaLabel = label || link.path || `Navigation link ${index + 1}`;
             return `
-              <div class="nav-link" 
-                   data-path="${link.path}"
+              <button type="button" class="nav-link" 
+                   data-path="${escapeHtml(link.path)}"
                    data-index="${index}"
+                   aria-label="${escapeHtml(ariaLabel)}"
                    style="top: ${y}%; left: ${x}%; width: ${width}%; height: ${height}%; ${debugStyle}">
                    ${iconHtml}
-              </div>`;
+              </button>`;
         }).join('');
         
-        // Set up event delegation (only once)
+        // Event delegation (once per container; reset in setConfig)
         if (!this._navLinksDelegated) {
             container.addEventListener('click', (e) => {
                 const navEl = e.target.closest('.nav-link');
@@ -2048,9 +2141,8 @@ class HouseCard extends HTMLElement {
     _resolvePowerStationPrefix(entityId) {
         if (!entityId) return null;
         const objectId = entityId.includes('.') ? entityId.split('.')[1] : entityId;
-        const suffixes = POWER_STATION_SUFFIXES.map((item) => item.suffix).sort((a, b) => b.length - a.length);
 
-        for (const suffix of suffixes) {
+        for (const suffix of POWER_STATION_SUFFIXES_BY_LENGTH) {
             const suffixToken = `_${suffix}`;
             if (objectId.endsWith(suffixToken)) {
                 return objectId.slice(0, -suffixToken.length);
@@ -2066,9 +2158,25 @@ class HouseCard extends HTMLElement {
         return device?.name_by_user || device?.name || device?.model || null;
     }
 
-    _getPowerStationDeviceEntityIds(deviceId) {
+    _getDeviceEntityIds(deviceId) {
         if (!deviceId || !this._hass?.entities || !this._hass?.states) return [];
-        return Object.keys(this._hass.states).filter((entityId) => this._hass.entities[entityId]?.device_id === deviceId);
+        // The registry object identity is stable across state-only hass updates;
+        // rebuild the device map only when the registry itself changes.
+        const registry = this._hass.entities;
+        if (this._deviceEntityCacheRef !== registry) {
+            this._deviceEntityCache.clear();
+            this._deviceEntityCacheRef = registry;
+        }
+        let entityIds = this._deviceEntityCache.get(deviceId);
+        if (!entityIds) {
+            entityIds = Object.keys(this._hass.states).filter((entityId) => registry[entityId]?.device_id === deviceId);
+            this._deviceEntityCache.set(deviceId, entityIds);
+        }
+        return entityIds;
+    }
+
+    _getPowerStationDeviceEntityIds(deviceId) {
+        return this._getDeviceEntityIds(deviceId);
     }
 
     _findPowerStationEntityId(entityIds, suffix, domain) {
@@ -2241,7 +2349,7 @@ class HouseCard extends HTMLElement {
         const selection = this._getPowerStationSelection();
         const entityId = selection.deviceId || selection.legacyEntityId;
         if (!entityId) {
-            container.innerHTML = '';
+            if (container.childElementCount) container.innerHTML = '';
             return;
         }
 
@@ -2300,7 +2408,7 @@ class HouseCard extends HTMLElement {
         this._lastPowerStationPos = posHash;
 
                 if (!data.hasData) {
-                        container.innerHTML = '';
+                        if (container.childElementCount) container.innerHTML = '';
                         if (this._powerDialogOpen) this._closePowerStationDialog(false);
                         return;
                 }
@@ -2312,32 +2420,32 @@ class HouseCard extends HTMLElement {
         const powerTitle = this._getPowerStationTitle(data, data.title || 'Power Station');
 
         container.innerHTML = `
-          <div class="power-station-tile" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="${this._powerDialogOpen ? 'true' : 'false'}" data-entity="${entityId}" data-device-id="${data.deviceId || ''}" style="top: ${y}%; left: ${x}%; width: ${width}%; height: ${height}%">
+          <div class="power-station-tile" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="${this._powerDialogOpen ? 'true' : 'false'}" data-entity="${escapeHtml(entityId)}" data-device-id="${escapeHtml(data.deviceId || '')}" style="top: ${y}%; left: ${x}%; width: ${width}%; height: ${height}%">
             <div class="power-station-tile__body">
               <ha-icon class="power-station-tile__icon" icon="mdi:home-battery"></ha-icon>
               <div class="power-station-tile__content">
-                <div class="power-station-tile__title">${powerTitle}</div>
+                <div class="power-station-tile__title">${escapeHtml(powerTitle)}</div>
                 <div class="power-station-tile__summary">
                   <span class="power-station-tile__io" title="Input power">
                     <span class="power-station-tile__io-label">I</span>
-                    <span class="power-station-tile__value power-station-tile__value--input">${inputSummary}</span>
+                    <span class="power-station-tile__value power-station-tile__value--input">${escapeHtml(inputSummary)}</span>
                     <span class="power-station-tile__unit">W</span>
                   </span>
                   <span class="power-station-tile__io" title="Output power">
                     <span class="power-station-tile__io-label">O</span>
-                    <span class="power-station-tile__value power-station-tile__value--output">${outputSummary}</span>
+                    <span class="power-station-tile__value power-station-tile__value--output">${escapeHtml(outputSummary)}</span>
                     <span class="power-station-tile__unit">W</span>
                   </span>
                 </div>
                 <div class="power-station-tile__meta">
                   <span class="power-station-tile__meta-item power-station-tile__meta-remain">
                     <span class="power-station-tile__meta-label">Remain</span>
-                    <span class="power-station-tile__meta-value">${data.summary.remaining}</span>
+                    <span class="power-station-tile__meta-value">${escapeHtml(data.summary.remaining)}</span>
                   </span>
                   <span class="power-station-tile__meta-divider">/</span>
                   <span class="power-station-tile__meta-item power-station-tile__meta-temp">
                     <span class="power-station-tile__meta-label">Temp</span>
-                    <span class="power-station-tile__meta-value">${data.summary.temperature}</span>
+                    <span class="power-station-tile__meta-value">${escapeHtml(data.summary.temperature)}</span>
                   </span>
                 </div>
               </div>
@@ -2346,7 +2454,7 @@ class HouseCard extends HTMLElement {
               <span class="power-station-tile__battery-bar">
                 <span class="power-station-tile__battery-fill" style="width: ${batteryPercent}%"></span>
               </span>
-              <span class="power-station-tile__battery-value">${data.summary.battery}</span>
+              <span class="power-station-tile__battery-value">${escapeHtml(data.summary.battery)}</span>
             </div>
           </div>`;
 
@@ -2379,8 +2487,7 @@ class HouseCard extends HTMLElement {
     }
 
     _getLaundryDeviceEntityIds(deviceId) {
-        if (!deviceId || !this._hass?.entities || !this._hass?.states) return [];
-        return Object.keys(this._hass.states).filter((entityId) => this._hass.entities[entityId]?.device_id === deviceId);
+        return this._getDeviceEntityIds(deviceId);
     }
 
     _findLaundryEntityId(entityIds, suffix, domains, excludeSuffixes = []) {
@@ -2712,7 +2819,7 @@ class HouseCard extends HTMLElement {
         );
 
         if (visible.length === 0) {
-            container.replaceChildren();
+            if (container.childElementCount) container.replaceChildren();
             this._lastLaundryConfig = null;
             this._lastLaundryStatuses = { washer: null, dryer: null };
             this._lastLaundryAppliances = [];
@@ -2936,8 +3043,7 @@ class HouseCard extends HTMLElement {
     }
 
     _showPowerStationMenu(tile, deviceId, legacyEntityId) {
-        const existingMenu = document.querySelector('.entity-menu');
-        if (existingMenu) existingMenu.remove();
+        this._closeOpenMenu();
         this._ensureMenuStyles();
 
         const data = this._buildPowerStationStats();
@@ -2973,69 +3079,96 @@ class HouseCard extends HTMLElement {
 
         const switchRows = switchStats.map(item => {
             const isOn = this._getPowerStationState(item.entityId)?.state === 'on';
-            return `<div class="entity-menu-item entity-menu-item--switch" data-action="toggle" data-entity="${item.entityId}">
-                <span class="switch-left"><ha-icon icon="${item.icon}"></ha-icon><span>${item.label}</span></span>
+            return `<button type="button" class="entity-menu-item entity-menu-item--switch" role="menuitem" data-action="toggle" data-entity="${escapeHtml(item.entityId)}">
+                <span class="switch-left"><ha-icon icon="${escapeHtml(item.icon)}" aria-hidden="true"></ha-icon><span>${escapeHtml(item.label)}</span></span>
                 <span class="switch-badge switch-badge--${isOn ? 'on' : 'off'}">${isOn ? 'ON' : 'OFF'}</span>
-               </div>`;
+               </button>`;
         }).join('');
 
         const reloadRow = configEntryId
-            ? `<div class="entity-menu-item entity-menu-item--reload" data-action="reload">
-                <ha-icon icon="mdi:refresh"></ha-icon>
+            ? `<button type="button" class="entity-menu-item entity-menu-item--reload" role="menuitem" data-action="reload">
+                <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
                 <span>Reload device</span>
-               </div>`
+               </button>`
             : '';
 
         const menu = document.createElement('div');
         menu.className = 'entity-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', 'Power station actions');
         menu.innerHTML = items.map(ent => `
-            <div class="entity-menu-item" data-entity="${ent.id}">
-                <ha-icon icon="${ent.icon}"></ha-icon>
-                <span>${ent.label}</span>
-            </div>`).join('')
-            + (switchRows ? `<div class="entity-menu-separator"></div>${switchRows}` : '')
-            + (reloadRow ? `<div class="entity-menu-separator"></div>${reloadRow}` : '');
+            <button type="button" class="entity-menu-item" role="menuitem" data-entity="${escapeHtml(ent.id)}">
+                <ha-icon icon="${escapeHtml(ent.icon)}" aria-hidden="true"></ha-icon>
+                <span>${escapeHtml(ent.label)}</span>
+            </button>`).join('')
+            + (switchRows ? `<div class="entity-menu-separator" role="separator"></div>${switchRows}` : '')
+            + (reloadRow ? `<div class="entity-menu-separator" role="separator"></div>${reloadRow}` : '');
 
         const rect = tile.getBoundingClientRect();
         document.body.appendChild(menu);
+        // Batch dimension reads before style writes (one forced layout, not two)
         const menuH = menu.offsetHeight;
+        const menuW = menu.offsetWidth;
         const spaceBelow = window.innerHeight - rect.bottom;
         const top = spaceBelow >= menuH ? rect.bottom : Math.max(8, rect.top - menuH);
-        menu.style.top  = `${top}px`;
-        menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+        menu.style.top = `${top}px`;
+        menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8))}px`;
 
+        // Activate on click: mouse, touch, and keyboard without blocking menu scroll
         const handleMenuClick = (e) => {
-            e.stopPropagation();
-            e.preventDefault();
             const item = e.target.closest('.entity-menu-item');
             if (!item) return;
+            e.stopPropagation();
             if (item.dataset.action === 'reload' && configEntryId) {
-                setTimeout(() => {
-                    this._hass.callService('homeassistant', 'reload_config_entry', { entry_id: configEntryId });
-                    menu.remove();
-                    cleanup();
-                }, 50);
+                this._hass.callService('homeassistant', 'reload_config_entry', { entry_id: configEntryId });
             } else if (item.dataset.action === 'toggle' && item.dataset.entity) {
                 this._hass.callService('switch', 'toggle', {}, { entity_id: item.dataset.entity });
-                menu.remove();
-                cleanup();
             } else if (item.dataset.entity) {
-                setTimeout(() => { this._fireMoreInfo(item.getAttribute('data-entity')); menu.remove(); cleanup(); }, 50);
+                this._fireMoreInfo(item.dataset.entity);
+            } else {
+                return;
             }
+            this._openMenu?.close(true);
         };
-        const closeMenu = (e) => { if (!e.target.closest('.entity-menu')) { menu.remove(); cleanup(); } };
+        const handleMenuKeydown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                this._openMenu?.close(true);
+                return;
+            }
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+            const items = [...menu.querySelectorAll('.entity-menu-item')];
+            if (!items.length) return;
+            e.preventDefault();
+            const current = items.indexOf(document.activeElement);
+            let next;
+            if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = items.length - 1;
+            else if (e.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % items.length;
+            else next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+            items[next].focus();
+        };
+        const closeMenu = (e) => {
+            if (e.target instanceof Element && e.target.closest('.entity-menu')) return;
+            this._openMenu?.close(false);
+        };
+        let outsideTimer = null;
         const cleanup = () => {
-            document.removeEventListener('mousedown', closeMenu);
-            document.removeEventListener('touchstart', closeMenu);
-            menu.removeEventListener('mousedown', handleMenuClick);
-            menu.removeEventListener('touchstart', handleMenuClick);
+            clearTimeout(outsideTimer);
+            document.removeEventListener('pointerdown', closeMenu);
+            menu.removeEventListener('click', handleMenuClick);
+            menu.removeEventListener('keydown', handleMenuKeydown);
         };
-        menu.addEventListener('mousedown', handleMenuClick);
-        menu.addEventListener('touchstart', handleMenuClick, { passive: false });
-        setTimeout(() => {
-            document.addEventListener('mousedown', closeMenu);
-            document.addEventListener('touchstart', closeMenu, { passive: true });
+        menu.addEventListener('click', handleMenuClick);
+        menu.addEventListener('keydown', handleMenuKeydown);
+        this._registerOpenMenu(menu, cleanup, tile);
+        // Delay outside-close so the opening press doesn't immediately dismiss
+        outsideTimer = setTimeout(() => {
+            outsideTimer = null;
+            document.addEventListener('pointerdown', closeMenu);
         }, 150);
+        menu.querySelector('.entity-menu-item')?.focus();
     }
 
     _openPowerStationDialog(deviceId, legacyEntityId = null) {
@@ -3206,7 +3339,7 @@ class HouseCard extends HTMLElement {
               <div class="decoration ${animClass}" 
                    data-index="${index}"
                    style="top: ${y}%; left: ${x}%; width: ${width}%; ${heightStyle} opacity: ${opacity}; ${flipStyle} ${debugStyle}">
-                   <img src="${image}" alt="decoration" loading="lazy">
+                   <img src="${escapeHtml(image)}" alt="" loading="lazy">
               </div>`;
         }).join('');
         
@@ -3413,7 +3546,7 @@ class HouseCard extends HTMLElement {
     }
 
     _updateSkyGradient(sunElevation) {
-        const skyLayer = this.shadowRoot.querySelector('.sky-gradient-layer');
+        const skyLayer = this._skyGradientLayer || (this._skyGradientLayer = this.shadowRoot.querySelector('.sky-gradient-layer'));
         if (!skyLayer) return;
         
         // Skip if disabled
@@ -3483,9 +3616,9 @@ class HouseCard extends HTMLElement {
     _calculateMoonPhase() {
         // Astronomical calculation based on synodic month
         // Use a recent known new moon for better accuracy (reduces cumulative drift)
-        // Known new moon: January 29, 2025 12:36 UTC (verified astronomical data)
-        const knownNewMoon = new Date('2025-01-29T12:36:00Z').getTime();
-        const synodicMonth = 29.530588853; // Average synodic month in days (more precise)
+        // Epoch and synodic month are module constants (parsed once, not per frame)
+        const knownNewMoon = KNOWN_NEW_MOON_MS;
+        const synodicMonth = SYNODIC_MONTH_DAYS;
         const now = Date.now();
         const daysSinceNew = (now - knownNewMoon) / (1000 * 60 * 60 * 24);
         const moonAge = ((daysSinceNew % synodicMonth) + synodicMonth) % synodicMonth; // Handle negative values
@@ -3884,6 +4017,9 @@ class HouseCard extends HTMLElement {
               transition: all 0.8s ease;
               pointer-events: auto;
               cursor: pointer;
+              padding: 0; border: 0; font: inherit; color: inherit;
+              -webkit-appearance: none; appearance: none;
+              user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
           }
           .window-light.is-on {
               background: radial-gradient(ellipse at center, 
@@ -3932,6 +4068,9 @@ class HouseCard extends HTMLElement {
               gap: 4px;
               pointer-events: auto;
               cursor: pointer;
+              padding: 0; border: 0; background: transparent; font: inherit; color: inherit;
+              -webkit-appearance: none; appearance: none;
+              user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
               border-radius: 8px;
               transition: all 0.2s ease;
           }
@@ -3941,7 +4080,14 @@ class HouseCard extends HTMLElement {
           .nav-link:active {
               transform: translate(-50%, -50%) scale(0.95);
           }
+          .nav-link:focus-visible {
+              outline: 2px solid var(--primary-color, #03a9f4);
+              outline-offset: 2px;
+          }
           .nav-link .nav-label {
+              padding: 2px 6px;
+              border-radius: 6px;
+              background: rgba(0, 0, 0, 0.45);
               font-size: 0.65rem;
               color: white;
               text-shadow: 0 1px 3px rgba(0,0,0,0.8);
@@ -3990,6 +4136,11 @@ class HouseCard extends HTMLElement {
               0%, 100% { transform: translate(-50%, -50%) rotate(-5deg); }
               50% { transform: translate(-50%, -50%) rotate(5deg); }
           }
+          @media (prefers-reduced-motion: reduce) {
+              .decoration.animate-bounce,
+              .decoration.animate-sway,
+              .decoration.animate-wag { animation: none; }
+          }
           
           /* GAMING AMBIENT */
           .ambient-layer {
@@ -4007,6 +4158,10 @@ class HouseCard extends HTMLElement {
           @keyframes float-1 { 0% { transform: translate(0,0) scale(1); opacity: 0.7; } 100% { transform: translate(20px, 30px) scale(1.1); opacity: 0.9; } }
           @keyframes float-2 { 0% { transform: translate(0,0) scale(1); opacity: 0.6; } 100% { transform: translate(-30px, -20px) scale(1.15); opacity: 0.8; } }
           @keyframes pulse-3 { 0% { transform: scale(0.9); opacity: 0.4; } 50% { transform: scale(1.2); opacity: 0.7; } 100% { transform: scale(0.9); opacity: 0.4; } }
+          @media (prefers-reduced-motion: reduce) {
+              .ambient-light { animation: none; }
+              .ambient-layer { transition: none; }
+          }
 
           canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
           .card.no-backdrop-blur .badge,
@@ -4137,13 +4292,13 @@ class HouseCard extends HTMLElement {
               max-height: 100%;
               overflow: auto;
               padding: 14px;
-              border: 1px solid rgba(255, 255, 255, 0.15);
+              border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.15));
               border-radius: 8px;
-              background: rgba(30, 30, 30, 0.98);
-              box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+              background: var(--ha-card-background, var(--card-background-color, rgba(30, 30, 30, 0.98)));
+              box-shadow: var(--ha-card-box-shadow, 0 4px 12px rgba(0, 0, 0, 0.5));
               backdrop-filter: blur(10px);
-              color: #f0f9ff;
-              font: 500 0.78rem/1.4 sans-serif;
+              color: var(--primary-text-color, #f0f9ff);
+              font: 500 0.78rem/1.4 var(--primary-font-family, sans-serif);
               pointer-events: auto;
           }
           .aircraft-dialog__header {
@@ -4667,7 +4822,14 @@ class HouseCard extends HTMLElement {
               box-shadow: 0 4px 8px rgba(0,0,0, calc(var(--badge-opacity, 0.75) * 0.53));
               display: flex; align-items: center; gap: 8px; pointer-events: auto;
               transition: transform 0.3s ease; 
-              cursor: pointer; /* Change cursor on hover */
+              cursor: pointer;
+              font: inherit; color: inherit; text-align: left;
+              -webkit-appearance: none; appearance: none;
+              user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+          }
+          .badge:focus-visible {
+              outline: 2px solid var(--primary-color, #03a9f4);
+              outline-offset: 3px;
           }
           .badge.flip-icon { flex-direction: row-reverse; } /* Flip icon to right side */
           .badge:active { transform: translate(-50%, -50%) scale(var(--badge-scale, 1)) scale(0.95); } /* Press effect */
@@ -4709,10 +4871,13 @@ class HouseCard extends HTMLElement {
             50% { opacity: 1; transform: scale(1.1); }
             100% { opacity: 0.8; transform: scale(1); }
           }
+          @media (prefers-reduced-motion: reduce) {
+              .spark-icon { animation: none; }
+          }
           
           .badge-content { display: flex; flex-direction: column; line-height: 1; }
           .flip-icon .badge-content { align-items: flex-end; } /* Align text to right when flipped */
-          .badge-name { font-size: 0.55rem; color: #aaa; text-transform: uppercase; margin-bottom: 2px; }
+          .badge-name { font-size: 0.55rem; color: #d6d6d6; text-transform: uppercase; margin-bottom: 2px; }
           .badge-val { font-size: 0.80rem; font-weight: 700; color: #fff; white-space: nowrap; }
 
           /* POWER STATION TILE */
@@ -5117,6 +5282,7 @@ class HouseCard extends HTMLElement {
               }
               .laundry-appliance.is-indeterminate .laundry-appliance__bar-fill {
                   transform: none;
+                  opacity: 0;
               }
           }
         </style>
@@ -5372,6 +5538,7 @@ class HouseCard extends HTMLElement {
       this._canvasHeight = height;
       this._canvasDpr = dpr;
       this._canvasRenderScale = scale;
+      this._skyGradientLayer = null;
       this._canvas.width = Math.round(width * effectiveScale);
       this._canvas.height = Math.round(height * effectiveScale);
       this._ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
@@ -5396,7 +5563,10 @@ class HouseCard extends HTMLElement {
     }
 
     _prefersReducedMotion() {
-      return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+      if (!this._motionQuery) {
+        this._motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
+      }
+      return this._motionQuery?.matches === true;
     }
 
     _updateEnvironment(now) {
@@ -5742,10 +5912,13 @@ class HouseCard extends HTMLElement {
       }
       this._ctx.stroke();
 
-      // Filter out off-screen particles
-      this._rainParticles = this._rainParticles.filter(p =>
-          p.y <= canvasHeight && p.x <= canvasWidth + 50 && p.x >= -50
-      );
+      // Compact off-screen particles in place (no per-frame array reallocation)
+      let write = 0;
+      for (let read = 0; read < this._rainParticles.length; read++) {
+          const p = this._rainParticles[read];
+          if (p.y <= canvasHeight && p.x <= canvasWidth + 50 && p.x >= -50) this._rainParticles[write++] = p;
+      }
+      this._rainParticles.length = write;
     }
 
     _drawSnow(windDirX, windSpeed, dt) {
@@ -5768,10 +5941,13 @@ class HouseCard extends HTMLElement {
       }
       this._ctx.fill();
 
-      // Filter out off-screen particles
-      this._snowParticles = this._snowParticles.filter(p =>
-          p.y <= canvasHeight && p.x <= canvasWidth + 50 && p.x >= -50
-      );
+      // Compact off-screen particles in place (no per-frame array reallocation)
+      let write = 0;
+      for (let read = 0; read < this._snowParticles.length; read++) {
+          const p = this._snowParticles[read];
+          if (p.y <= canvasHeight && p.x <= canvasWidth + 50 && p.x >= -50) this._snowParticles[write++] = p;
+      }
+      this._snowParticles.length = write;
     }
 
     // --- SHOOTING STARS ---
@@ -6043,55 +6219,49 @@ class HouseCard extends HTMLElement {
 
             if (alpha <= 0.01) continue;
 
-            // Draw the aurora band as a filled shape using sine curves
-            this._ctx.beginPath();
-
-            // Number of horizontal sample points
             const steps = Math.ceil(W / 8);
+            const baseY = wave.baseY * H;
 
-            // Top edge of the band
-            const topPoints = [];
-            const bottomPoints = [];
+            // Draw the band directly: top edge left-to-right, bottom edge right-to-left.
+            // No per-frame point arrays; the same sine terms are evaluated in both passes.
+            this._ctx.beginPath();
             for (let i = 0; i <= steps; i++) {
                 const x = (i / steps) * W;
-
-                // Compose multiple sine harmonics for organic movement
                 const y1 = Math.sin(x * wave.frequency + t * wave.speed * 1000 + wave.phase) * wave.amplitude;
                 const y2 = Math.sin(x * wave.frequency * 2.3 + t * wave.speed * 700 - wave.phase * 0.7) * (wave.amplitude * 0.4);
                 const y3 = Math.sin(x * wave.frequency * 0.5 + t * wave.speed * 400 + wave.phase * 1.3) * (wave.amplitude * 0.6);
-
-                const baseY = wave.baseY * H;
-                const yOffset = y1 + y2 + y3;
-
-                topPoints.push({ x, y: baseY + yOffset });
-                bottomPoints.push({ x, y: baseY + yOffset + wave.thickness + Math.sin(x * 0.01 + t * 0.5) * 5 });
+                const y = baseY + y1 + y2 + y3;
+                if (i === 0) this._ctx.moveTo(x, y);
+                else this._ctx.lineTo(x, y);
             }
-
-            // Build path: top edge left-to-right, bottom edge right-to-left
-            this._ctx.moveTo(topPoints[0].x, topPoints[0].y);
-            for (let i = 1; i < topPoints.length; i++) {
-                this._ctx.lineTo(topPoints[i].x, topPoints[i].y);
-            }
-            for (let i = bottomPoints.length - 1; i >= 0; i--) {
-                this._ctx.lineTo(bottomPoints[i].x, bottomPoints[i].y);
+            for (let i = steps; i >= 0; i--) {
+                const x = (i / steps) * W;
+                const y1 = Math.sin(x * wave.frequency + t * wave.speed * 1000 + wave.phase) * wave.amplitude;
+                const y2 = Math.sin(x * wave.frequency * 2.3 + t * wave.speed * 700 - wave.phase * 0.7) * (wave.amplitude * 0.4);
+                const y3 = Math.sin(x * wave.frequency * 0.5 + t * wave.speed * 400 + wave.phase * 1.3) * (wave.amplitude * 0.6);
+                this._ctx.lineTo(x, baseY + y1 + y2 + y3 + wave.thickness + Math.sin(x * 0.01 + t * 0.5) * 5);
             }
             this._ctx.closePath();
 
-            // Create vertical gradient within the band for color variation
-            const midY = wave.baseY * H;
-            const grad = this._ctx.createLinearGradient(0, midY - wave.amplitude, 0, midY + wave.thickness + wave.amplitude);
+            // Cache the band gradient; only the breathing alpha changes per frame
+            const gradKey = `${H}|${wave.amplitude}|${wave.thickness}|${wave.hue}`;
+            if (wave.gradKey !== gradKey) {
+                const grad = this._ctx.createLinearGradient(0, baseY - wave.amplitude, 0, baseY + wave.thickness + wave.amplitude);
+                const coreH = wave.hue;          // Green-cyan
+                const edgeH = (wave.hue + 180) % 360; // Complementary (magenta-purple range)
+                grad.addColorStop(0,   `hsla(${edgeH}, 80%, 50%, 0.2)`);
+                grad.addColorStop(0.2, `hsla(${coreH}, 90%, 55%, 0.7)`);
+                grad.addColorStop(0.5, `hsla(${coreH}, 95%, 60%, 0.8)`);
+                grad.addColorStop(0.8, `hsla(${coreH}, 90%, 55%, 0.7)`);
+                grad.addColorStop(1,   `hsla(${edgeH}, 80%, 50%, 0.2)`);
+                wave.grad = grad;
+                wave.gradKey = gradKey;
+            }
 
-            // Purple/magenta top edge → green/cyan core → purple/magenta bottom edge
-            const coreH = wave.hue;          // Green-cyan
-            const edgeH = (wave.hue + 180) % 360; // Complementary (magenta-purple range)
-            grad.addColorStop(0,   `hsla(${edgeH}, 80%, 50%, ${alpha * 0.2})`);
-            grad.addColorStop(0.2, `hsla(${coreH}, 90%, 55%, ${alpha * 0.7})`);
-            grad.addColorStop(0.5, `hsla(${coreH}, 95%, 60%, ${alpha * 0.8})`);
-            grad.addColorStop(0.8, `hsla(${coreH}, 90%, 55%, ${alpha * 0.7})`);
-            grad.addColorStop(1,   `hsla(${edgeH}, 80%, 50%, ${alpha * 0.2})`);
-
-            this._ctx.fillStyle = grad;
+            this._ctx.globalAlpha = alpha;
+            this._ctx.fillStyle = wave.grad;
             this._ctx.fill();
+            this._ctx.globalAlpha = 1;
         }
 
         this._ctx.restore();
@@ -6124,6 +6294,11 @@ class HouseCard extends HTMLElement {
   });
 
 class HouseCountdownPresets extends HTMLElement {
+    constructor() {
+        super();
+        this.attachShadow({ mode: 'open' });
+    }
+
     setConfig(config) {
         if (!config?.countdown_entity || !config?.switch_entity) {
             throw new Error('house-countdown-presets requires countdown_entity and switch_entity');
@@ -6137,8 +6312,9 @@ class HouseCountdownPresets extends HTMLElement {
     }
 
     _render() {
-        this.innerHTML = `
+        this.shadowRoot.innerHTML = `
             <style>
+                :host { display: block; }
                 .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
                 button {
                     min-height: 48px;
@@ -6152,13 +6328,17 @@ class HouseCountdownPresets extends HTMLElement {
                     font: inherit;
                 }
                 button:active { transform: scale(0.98); }
+                button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
+                @media (prefers-reduced-motion: reduce) {
+                    button:active { transform: none; }
+                }
             </style>
-            <div class="presets">
+            <div class="presets" role="group" aria-label="Countdown presets">
                 <button type="button" data-seconds="900">+15 min</button>
                 <button type="button" data-seconds="1800">+30 min</button>
                 <button type="button" data-seconds="2700">+45 min</button>
             </div>`;
-        this.querySelectorAll('button').forEach((button) => {
+        this.shadowRoot.querySelectorAll('button').forEach((button) => {
             button.addEventListener('click', () => this._setCountdown(Number(button.dataset.seconds)));
         });
     }
@@ -6363,41 +6543,54 @@ class HouseCardEditor extends HTMLElement {
     _renderSliderGroup(container, fields) {
         if (!container) return;
 
-        container.replaceChildren();
-        fields.forEach((field) => {
-            const value = this._config[field.key] ?? field.def;
-            const row = document.createElement("div");
-            row.className = "ps-row";
+        // Build rows once; later renders update values in place so keyboard
+        // focus survives the setConfig round-trip after each change event.
+        if (container.childElementCount !== fields.length) {
+            container.replaceChildren();
+            fields.forEach((field) => {
+                const row = document.createElement("div");
+                row.className = "ps-row";
 
-            const label = document.createElement("label");
-            label.htmlFor = `house-card-${field.key}`;
-            label.textContent = field.label;
+                const label = document.createElement("label");
+                label.htmlFor = `house-card-${field.key}`;
+                label.textContent = field.label;
 
-            const input = document.createElement("input");
-            input.id = label.htmlFor;
-            input.type = "range";
-            input.min = String(field.min);
-            input.max = String(field.max);
-            input.step = String(field.step);
-            input.value = String(value);
-            input.dataset.key = field.key;
+                const input = document.createElement("input");
+                input.id = label.htmlFor;
+                input.type = "range";
+                input.min = String(field.min);
+                input.max = String(field.max);
+                input.step = String(field.step);
+                input.dataset.key = field.key;
 
-            const output = document.createElement("output");
-            output.htmlFor = input.id;
-            output.className = "ps-val";
-            output.textContent = String(value);
+                const output = document.createElement("output");
+                output.htmlFor = input.id;
+                output.className = "ps-val";
 
-            input.addEventListener("input", () => {
-                output.value = input.value;
-                output.textContent = input.value;
+                input.addEventListener("input", () => {
+                    output.value = input.value;
+                    output.textContent = input.value;
+                });
+                input.addEventListener("change", () => {
+                    this._config = { ...this._config, [field.key]: Number(input.value) };
+                    this._dispatchConfig();
+                });
+
+                row.append(label, input, output);
+                container.appendChild(row);
             });
-            input.addEventListener("change", () => {
-                this._config = { ...this._config, [field.key]: Number(input.value) };
-                this._dispatchConfig();
-            });
+        }
 
-            row.append(label, input, output);
-            container.appendChild(row);
+        fields.forEach((field, index) => {
+            const value = String(this._config[field.key] ?? field.def);
+            const row = container.children[index];
+            const input = row.querySelector("input");
+            const output = row.querySelector("output");
+            if (input.value !== value) input.value = value;
+            if (output.textContent !== value) {
+                output.value = value;
+                output.textContent = value;
+            }
         });
     }
 
@@ -6647,10 +6840,3 @@ class HouseCardEditor extends HTMLElement {
 }
 
 customElements.define("house-card-editor", HouseCardEditor);
-
-  window.customCards.push({ 
-    type: "house-card", 
-    name: "House Card", 
-    description: "Interactivity Enabled",
-    preview: true 
-  });
