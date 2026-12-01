@@ -338,6 +338,11 @@ decorations:
 # nav_links_debug: true       # Green dashed outlines for navigation links
 # decorations_debug: true     # Magenta dashed outlines for decorations
 
+# Preview every tile even when its device or entity is missing.
+# Thermostat, power station, laundry, and room badges render with
+# placeholder values and a dashed outline so you can position them.
+# debug_show_tiles: true
+
 # --- Testing Sky Gradients ---
 # Override sun elevation to preview different times of day:
 # test_elevation: -20   # Deep night
@@ -373,6 +378,11 @@ Examples:
 - `winter_xmas_night.png`
 
 ## Changelog
+
+### v2.1.16
+- Add a Debug option, **Preview All Tiles**, that shows the thermostat, power station, laundry, and room badges with placeholder values so they can be positioned before their devices exist
+- Mark preview tiles with a dashed outline and keep configured-but-offline appliances visible while previewing
+- Treat a room whose entity is missing or non-numeric as having no reading instead of throwing
 
 ### v2.1.15
 - Make room badges, window lights, and navigation hotspots buttons that work with keyboard, switch access, and voice control

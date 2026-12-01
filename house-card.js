@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.15
+ * @version 2.1.16
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -688,7 +688,7 @@ class HouseCard extends HTMLElement {
         const dehumidifierState = r.dehumidifier_entity
             ? this._hass.states[r.dehumidifier_entity]?.state || null
             : null;
-        return { ...r, value: v, humidity: hum, co2: co2, dehumidifier_state: dehumidifierState, valid: !isNaN(v) };
+        return { ...r, value: v, humidity: hum, co2: co2, dehumidifier_state: dehumidifierState, valid: Number.isFinite(v) };
       });
       
       this._updateBadges(roomsData);
@@ -1099,18 +1099,19 @@ class HouseCard extends HTMLElement {
       ).join('|');
       if (this._lastBadgeData === badgeDataHash && this._badgesDelegated) return;
       this._lastBadgeData = badgeDataHash;
+      const debugTiles = this._config.debug_show_tiles === true;
 
       container.innerHTML = rooms.map((room, index) => {
-        if (!room.valid) return '';
+        if (!room.valid && !debugTiles) return '';
         const top = room.y ?? 50; 
         const left = room.x ?? 50;
 
         const unit = room.unit !== undefined ? room.unit : '°';
         const decimals = room.decimals !== undefined ? room.decimals : 1;
-        const displayVal = room.value.toFixed(decimals);
+        const displayVal = room.valid ? room.value.toFixed(decimals) : '—';
         
-        let finalValueString = `${displayVal}${unit}`;
-        let labelValue = `${displayVal}${unit}`;
+        let finalValueString = room.valid ? `${displayVal}${unit}` : displayVal;
+        let labelValue = finalValueString;
         if (room.humidity !== null) {
             finalValueString += ` <span style="opacity:0.7; font-size: 0.9em;">|</span> ${room.humidity}%`;
             labelValue += `, humidity ${room.humidity}%`;
@@ -1124,7 +1125,9 @@ class HouseCard extends HTMLElement {
         let visualHtml = '';
         let colorClass = '';
 
-        if (unit === 'W') {
+        if (!room.valid) {
+            visualHtml = `<div class="badge-dot"></div>`;
+        } else if (unit === 'W') {
             colorClass = 'is-power';
             visualHtml = `
                 <svg class="spark-icon" viewBox="0 0 24 24" fill="#FFD700" aria-hidden="true">
@@ -1146,7 +1149,7 @@ class HouseCard extends HTMLElement {
             : '';
         const ariaLabel = `${room.name}, ${labelValue}. Open details.`;
         return `
-          <button type="button" class="badge ${colorClass} ${flipClass}" data-index="${index}" data-entity="${escapeHtml(room.entity)}" aria-label="${escapeHtml(ariaLabel)}" style="top: ${top}%; left: ${left}%;">
+          <button type="button" class="badge ${colorClass} ${flipClass}" data-index="${index}" data-entity="${escapeHtml(room.entity)}" aria-label="${escapeHtml(ariaLabel)}"${debugTiles && !room.valid ? ' data-preview="true"' : ''} style="top: ${top}%; left: ${left}%;">
             ${visualHtml}
             ${dehumidifierIndicator}
             <span class="badge-content">
@@ -1262,17 +1265,20 @@ class HouseCard extends HTMLElement {
         const container = this.shadowRoot.querySelector('.thermostat-badges-layer');
         if (!container) return;
 
+        const debugTiles = this._config.debug_show_tiles === true;
         const entityId = this._config.thermostat_entity;
-        if (!entityId) {
+        if (!entityId && !debugTiles) {
             if (container.childElementCount) container.replaceChildren();
             this._lastThermostatBadgeData = null;
             this._lastThermostatBadgePos = null;
             return;
         }
 
-        const entity = this._hass.states[entityId];
-        const attributes = entity?.attributes || {};
-        const isAvailable = typeof entity?.state === 'string' && entity.state !== 'unknown' && entity.state !== 'unavailable';
+        const entity = entityId ? this._hass.states[entityId] : null;
+        const attributes = entity?.attributes || (debugTiles ? { current_temperature: 21, temperature: 23, friendly_name: 'Thermostat preview' } : {});
+        const isAvailable = entity
+            ? typeof entity.state === 'string' && entity.state !== 'unknown' && entity.state !== 'unavailable'
+            : debugTiles;
         const temperatureUnit = attributes.temperature_unit || this._hass.config?.unit_system?.temperature || '°';
         const formatTemperature = (value) => {
             if (!isAvailable || value === null || value === undefined || value === '') return '--';
@@ -1281,7 +1287,7 @@ class HouseCard extends HTMLElement {
         };
         const currentTemperature = formatTemperature(attributes.current_temperature);
         const targetTemperature = formatTemperature(attributes.temperature);
-        const mode = isAvailable ? entity.state : 'unavailable';
+        const mode = isAvailable ? (entity?.state || 'heat') : 'unavailable';
         const modeLabel = mode.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
         const configuredTitle = typeof this._config.thermostat_title === 'string'
             ? this._config.thermostat_title.trim()
@@ -1324,6 +1330,7 @@ class HouseCard extends HTMLElement {
         badge.type = 'button';
         badge.className = 'thermostat-badge';
         badge.setAttribute('data-hvac-mode', mode.toLowerCase().replace(/[^a-z0-9_-]/g, '-'));
+        if (debugTiles && !entityId) badge.dataset.preview = 'true';
         badge.style.left = `${x}%`;
         badge.style.top = `${y}%`;
         badge.setAttribute('aria-label', `${title}. Now ${currentTemperature}. Set ${targetTemperature}. Mode ${modeLabel}. Open thermostat details.`);
@@ -2346,14 +2353,23 @@ class HouseCard extends HTMLElement {
         const container = this.shadowRoot.querySelector('.power-stations-layer');
         if (!container) return;
 
+        const debugTiles = this._config.debug_show_tiles === true;
         const selection = this._getPowerStationSelection();
         const entityId = selection.deviceId || selection.legacyEntityId;
-        if (!entityId) {
+        if (!entityId && !debugTiles) {
             if (container.childElementCount) container.innerHTML = '';
             return;
         }
 
-        const data = this._buildPowerStationStats();
+        const data = entityId ? this._buildPowerStationStats() : {
+            mode: 'preview',
+            deviceId: '',
+            title: 'Power Station preview',
+            entities: {},
+            stats: [],
+            summary: { battery: '60%', input: '0', output: '0', remaining: '—', temperature: '—' },
+            hasData: true
+        };
         const batteryState = this._getPowerStationState(data.entities.battery);
         const inputState = this._getPowerStationState(data.entities.total_input_power);
         const outputState = this._getPowerStationState(data.entities.total_output_power);
@@ -2407,7 +2423,7 @@ class HouseCard extends HTMLElement {
         this._lastPowerStationData = hash;
         this._lastPowerStationPos = posHash;
 
-                if (!data.hasData) {
+                if (!data.hasData && !debugTiles) {
                         if (container.childElementCount) container.innerHTML = '';
                         if (this._powerDialogOpen) this._closePowerStationDialog(false);
                         return;
@@ -2420,7 +2436,7 @@ class HouseCard extends HTMLElement {
         const powerTitle = this._getPowerStationTitle(data, data.title || 'Power Station');
 
         container.innerHTML = `
-          <div class="power-station-tile" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="${this._powerDialogOpen ? 'true' : 'false'}" data-entity="${escapeHtml(entityId)}" data-device-id="${escapeHtml(data.deviceId || '')}" style="top: ${y}%; left: ${x}%; width: ${width}%; height: ${height}%">
+          <div class="power-station-tile" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="${this._powerDialogOpen ? 'true' : 'false'}" data-entity="${escapeHtml(entityId)}" data-device-id="${escapeHtml(data.deviceId || '')}"${debugTiles && !entityId ? ' data-preview="true"' : ''} style="top: ${y}%; left: ${x}%; width: ${width}%; height: ${height}%">
             <div class="power-station-tile__body">
               <ha-icon class="power-station-tile__icon" icon="mdi:home-battery"></ha-icon>
               <div class="power-station-tile__content">
@@ -2818,6 +2834,27 @@ class HouseCard extends HTMLElement {
             this._normalizeLaundryStatus(this._getLaundryState(item.status)?.state).state !== 'unavailable'
         );
 
+        const debugTiles = this._config.debug_show_tiles === true;
+        let previewOnly = false;
+        if (visible.length === 0 && debugTiles) {
+            // Debug preview: configured appliances stay visible while offline;
+            // with nothing configured, place placeholder machines for positioning.
+            previewOnly = true;
+            if (appliances.length) {
+                appliances.forEach((item) => visible.push(item));
+            } else {
+                ['washer', 'dryer'].forEach((role) => visible.push({
+                    role,
+                    deviceId: '',
+                    debug: true,
+                    status: null, remaining: null, total: null, start: null, program: null,
+                    phase: null, temperature: null, door: null, energy: null, water: null, spin: null,
+                    name: role === 'dryer' ? 'Dryer preview' : 'Washer preview',
+                    fallbackName: role === 'dryer' ? 'Dryer' : 'Washing machine'
+                }));
+            }
+        }
+
         if (visible.length === 0) {
             if (container.childElementCount) container.replaceChildren();
             this._lastLaundryConfig = null;
@@ -2864,6 +2901,8 @@ class HouseCard extends HTMLElement {
         tile.style.left = `${position.x}%`;
         tile.style.width = `${position.width}%`;
         tile.style.height = `${position.height}%`;
+        if (previewOnly) tile.dataset.preview = 'true';
+        else delete tile.dataset.preview;
         this._attachLaundryHandlers(container);
 
         visible.forEach((item) => {
@@ -2874,7 +2913,9 @@ class HouseCard extends HTMLElement {
             button.setAttribute('aria-expanded', String(this._selectedLaundryRole === item.role));
 
             const statusEntity = this._getLaundryState(item.status);
-            const status = this._normalizeLaundryStatus(statusEntity?.state);
+            const status = item.debug
+                ? { state: 'idle', label: 'Preview' }
+                : this._normalizeLaundryStatus(statusEntity?.state);
             const previousStatus = this._lastLaundryStatuses[item.role];
             button.classList.remove(
                 'is-running', 'is-paused', 'is-complete', 'is-idle', 'is-unavailable', 'is-error', 'is-unknown'
@@ -4004,6 +4045,11 @@ class HouseCard extends HTMLElement {
           .dim-layer {
               position: absolute; top: 0; left: 0; width: 100%; height: 100%;
               background: #000; opacity: 0; z-index: 3; pointer-events: none; transition: opacity 2s ease;
+          }
+          /* Debug: tiles shown without their device/entity */
+          .card [data-preview="true"] {
+              outline: 1px dashed rgba(255, 255, 255, 0.6);
+              outline-offset: 2px;
           }
           
           /* WINDOW LIGHTS */
@@ -6411,7 +6457,8 @@ const EDITOR_SCHEMA = [
         schema: [
             { name: "window_lights_debug", default: false, selector: { boolean: {} } },
             { name: "nav_links_debug", default: false, selector: { boolean: {} } },
-            { name: "decorations_debug", default: false, selector: { boolean: {} } }
+            { name: "decorations_debug", default: false, selector: { boolean: {} } },
+            { name: "debug_show_tiles", default: false, selector: { boolean: {} } }
         ]
     },
     { name: "rooms", selector: { object: {} } },
@@ -6462,6 +6509,7 @@ const EDITOR_LABELS = {
     window_lights_debug: "Debug Window Lights",
     nav_links_debug: "Debug Nav Links",
     decorations_debug: "Debug Decorations",
+    debug_show_tiles: "Preview All Tiles",
     rooms: "Rooms (YAML)",
     window_lights: "Window Lights (YAML)",
     nav_links: "Navigation Links (YAML)",
@@ -6497,8 +6545,8 @@ const EDITOR_GROUPS = [
     },
     {
         title: "Debug",
-        description: "Show layout guides while configuring interactive elements.",
-        fields: ["window_lights_debug", "nav_links_debug", "decorations_debug"]
+        description: "Show layout guides, and preview every tile even when its device or entity is missing.",
+        fields: ["window_lights_debug", "nav_links_debug", "decorations_debug", "debug_show_tiles"]
     }
 ];
 
