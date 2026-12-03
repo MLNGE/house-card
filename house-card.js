@@ -18,7 +18,7 @@
  * * PERF: Throttle badge and window light updates (skip if unchanged).
  * * PERF: Sky gradient caching to prevent recreating on every frame.
  *
- * @version 2.1.16
+ * @version 2.1.17
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -776,8 +776,7 @@ class HouseCard extends HTMLElement {
             const onGround = flight.on_ground === true ||
               flight.on_ground === 1 ||
               String(flight.on_ground).toLowerCase() === 'true' ||
-              String(flight.on_ground) === '1' ||
-              flight.has_landed === true;
+              String(flight.on_ground) === '1';
             if (onGround) return null;
 
             const heading = Number(flight.heading);

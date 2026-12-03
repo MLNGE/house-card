@@ -379,6 +379,9 @@ Examples:
 
 ## Changelog
 
+### v2.1.17
+- Drop the aircraft `has_landed` fallback; Flightradar24 2.8.0 removes that attribute and `on_ground` alone marks grounded aircraft
+
 ### v2.1.16
 - Add a Debug option, **Preview All Tiles**, that shows the thermostat, power station, laundry, and room badges with placeholder values so they can be positioned before their devices exist
 - Mark preview tiles with a dashed outline and keep configured-but-offline appliances visible while previewing
